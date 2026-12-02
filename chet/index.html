@@ -1,344 +1,82 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html data-chet-mode="demo" lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex">
   <title>多庫總覽 — Zafkiel</title>
   <link rel="icon" href="data:,">
-  <style>
-/* Visual vocabulary from web/entry and web/capture on main. */
-:root{font:15px/1.6 "Segoe UI","Microsoft JhengHei",sans-serif;color-scheme:dark;color:#fff;background:#601818;--panel:#6d1c1c;--card:#ea9999;--muted:#dfbcbc;--gold:#d4af37;--line:#b76969;--hover:#7a2020}
-*{box-sizing:border-box}body{margin:0}button,input{font:inherit}button,a,input,summary{-webkit-tap-highlight-color:transparent}button{border:1px solid transparent;background:transparent;color:inherit;border-radius:4px;cursor:pointer;padding:8px 12px;min-height:42px}button:hover{background:var(--hover)}button:disabled{opacity:.45;cursor:default}button.primary{background:var(--gold);color:#000;border-color:#000;font-weight:700}button.primary:hover:not(:disabled){background:#f0c850}a{color:inherit}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:3px}input{border:1px solid #000;background:var(--card);color:#000;padding:9px 12px;border-radius:4px;min-width:0}input::placeholder{color:#5a1818}input[type=checkbox]{accent-color:var(--gold);width:23px;height:23px;flex-shrink:0;cursor:pointer}h1{font-size:27px;line-height:1.3;margin:4px 0 12px}h1:focus{outline:none}p{margin:0 0 16px}[hidden]{display:none!important}
-header{min-height:66px;background:#000;display:flex;gap:18px;align-items:center;padding:10px 26px}.brand{font-size:21px;font-weight:700;text-decoration:none;white-space:nowrap}.brand span{font:28px Georgia,serif;color:var(--gold);margin-right:8px}.demo-badge{font-size:12px;color:var(--muted);border-left:1px solid #704242;padding-left:18px}.manage-link{margin-left:auto;font-size:13px;color:var(--gold);padding:8px 0}
-.layout{display:grid;grid-template-columns:246px minmax(0,1fr);min-height:calc(100dvh - 66px)}aside{display:flex;flex-direction:column;border-right:1px solid #400a0a;padding:22px 12px 20px 0;min-width:0}nav a{display:flex;align-items:center;gap:10px;padding:12px 18px 12px 24px;text-decoration:none;border-radius:0 26px 26px 0;font-size:14px;overflow-wrap:anywhere}nav a span{margin-left:auto;font-size:11px;color:var(--muted);flex-shrink:0}nav a:hover{background:var(--hover)}nav a[aria-current=page]{background:#8a2828;box-shadow:inset 3px 0 var(--gold)}nav h2{font-size:12px;letter-spacing:.04em;color:var(--muted);padding:20px 16px 4px 24px;margin:0;display:flex;justify-content:space-between}.add-library{color:var(--muted)}.nav-note{font-size:12px;color:var(--muted);padding:8px 20px 0 24px}.sidebar-foot{margin-top:auto;padding:45px 18px 0 24px;font-size:11px;color:var(--muted)}.sidebar-foot p{margin-bottom:6px}.sidebar-foot button{padding-left:0;font-size:12px}
-main{padding:32px clamp(20px,3vw,48px) 60px;min-width:0}#status{color:#ffe19b;font-size:13px;overflow-wrap:anywhere}#status:empty{display:none}.entry-panel{max-width:680px;margin:32px auto;background:var(--panel);border:2px solid #000;border-radius:4px;padding:30px}.eyebrow{font-size:11px;color:var(--gold);letter-spacing:.13em;margin-bottom:7px}.intro{font-size:14px;color:var(--muted);max-width:760px}.entry-panel fieldset{padding:0;border:1px solid #000;border-radius:4px;background:var(--card);color:#000;margin:24px 0 14px}.entry-panel legend{background:#000;color:#fff;padding:4px 12px;font-size:12px;margin-left:14px}.vault-choice{display:flex;gap:14px;padding:18px;cursor:pointer}.vault-choice+.vault-choice{border-top:1px solid #9b5151}.vault-choice:hover{background:#f0aaaa}.vault-choice input{margin:4px 0}.vault-choice strong{display:block}.vault-choice small{display:block;color:#400a0a;overflow-wrap:anywhere}.vault-choice .vault-size{margin-top:7px;font-size:12px}.hint{font-size:12px;color:var(--muted);margin:10px 0 0}.entry-panel .hint{margin-bottom:22px}.demo-note{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:18px;margin:24px 0 0}
-.view-heading{display:flex;gap:18px;align-items:center;justify-content:space-between}.view-heading a{font-size:13px;color:var(--gold);flex-shrink:0}.view-heading h1{overflow-wrap:anywhere}.keep{border:1px solid var(--line);border-top:3px solid #000;background:var(--panel);border-radius:5px;padding:14px 18px;margin:24px 0 20px;max-width:900px}.selection-row{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:10px}.selection-row button{font-size:12px;padding:4px 8px;min-height:34px}.create-row{display:flex;gap:12px;align-items:center}.create-row label{font-size:13px;white-space:nowrap}.create-row input{flex:1;width:100%}.create-row button{white-space:nowrap}#name-error{color:#ffe19b;font-size:12px;margin:8px 0 0}#name-error:empty{display:none}.created-notice{display:flex;gap:16px;justify-content:space-between;align-items:center;border-left:3px solid var(--gold);background:#400a0a;padding:14px 18px;font-size:13px;overflow-wrap:anywhere}.created-notice a{color:var(--gold);flex-shrink:0}.results-bar{display:flex;align-items:center;gap:16px;justify-content:space-between;margin:20px 0 16px}.results-bar p{font-size:12px;color:var(--muted);margin:0}.search-label{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}.search-label input{width:190px;font-size:13px;padding:7px 10px}
-.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:18px;align-items:start}.asset-card{position:relative;background:var(--card);color:#000;border-top:3px solid #000;border-radius:4px;min-width:0;box-shadow:0 2px 0 #0003}.asset-card:hover,.asset-card:focus-within{box-shadow:0 5px 16px #24050566}.asset-card.selected{outline:3px solid var(--gold);outline-offset:2px}.asset-select{position:absolute;top:10px;left:10px;z-index:1;margin:0}.card-art{width:100%;height:138px;display:block;border-radius:2px 2px 0 0;background:#400a0a}.card-content{padding:14px}.card-content h2{font-size:16px;margin:0 0 5px;font-weight:700}.card-caption{font-size:12px;color:#400a0a;margin-bottom:12px}.chips{display:flex;gap:6px;flex-wrap:wrap;font-size:11px}.chip{border:1px solid #9b5151;border-radius:14px;padding:2px 9px;color:#400a0a}.source-badge{font-size:11px;margin:12px 0 0;color:#400a0a}.shared{font-weight:700}.asset-details{border-top:1px solid #9b5151;margin-top:12px;padding-top:10px;font-size:11px}.asset-details summary{cursor:pointer;min-height:28px;padding:2px 0}.asset-details dl{margin:8px 0 0}.asset-details dt{color:#400a0a;margin-top:8px}.asset-details dd{margin:0;overflow-wrap:anywhere;font-family:Consolas,monospace}.asset-card :focus-visible{outline-color:#000}.empty-results{text-align:center;padding:40px;color:var(--muted)}.identity-note{margin-top:28px;font-size:12px;color:var(--muted);max-width:900px}.identity-note summary{cursor:pointer;padding:8px 0}.identity-note p{margin:8px 0}
-@media(max-width:950px){.layout{grid-template-columns:205px minmax(0,1fr)}main{padding:28px 22px}.create-row{flex-wrap:wrap}.create-row label{width:100%}.create-row input{width:140px}.asset-grid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}}
-@media(max-width:650px){header{padding:10px 16px;gap:8px;flex-wrap:wrap}.brand{font-size:18px}.demo-badge{font-size:10px;padding-left:10px}.manage-link{font-size:12px}.layout{display:block}aside{border-right:0;border-bottom:2px solid #000;padding:8px 12px 12px}nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}nav h2{width:100%;padding:8px 8px 0;font-size:11px;justify-content:flex-start;gap:8px}nav a{padding:8px 12px;border-radius:4px;min-height:40px;font-size:12px}#source-links,#collection-links{display:flex;flex-wrap:wrap;gap:4px;max-width:100%}nav a span{margin-left:2px}.nav-note{margin:0;padding:6px 8px;font-size:11px}.sidebar-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 8px 0}.sidebar-foot p{margin:0;font-size:10px}.sidebar-foot p br{display:none}.sidebar-foot button{min-height:32px}main{padding:24px 16px 40px}.entry-panel{margin:0;padding:20px}h1{font-size:24px}.vault-choice{padding:16px 12px}.view-heading{align-items:flex-start;flex-direction:column;gap:0}.view-heading a{margin-bottom:12px}.keep{margin-top:18px;padding:12px}.create-row{gap:8px}.create-row input{width:100%;flex-basis:100%}.create-row button{width:100%}.results-bar{align-items:flex-start;flex-direction:column;gap:10px}.search-label{width:100%}.search-label input{flex:1;width:120px}.asset-grid{grid-template-columns:minmax(0,1fr)}.card-art{height:164px}.created-notice{align-items:flex-start;flex-direction:column;gap:8px}}
-/* Functional prototype paths and text-led cards. */
-.source-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:18px 0}.source-input label{grid-column:1/-1;font-size:12px;color:var(--muted)}.source-input input{width:100%}#open-submit{margin-top:18px}#existing-form{border-top:1px solid var(--line);margin-top:28px;padding-top:18px}#existing-form h2{font-size:18px;margin:0 0 12px}#existing-form label,.destination-label{display:block;font-size:12px;color:var(--muted);margin:14px 0 6px}#existing-path,#destination{width:100%}#existing-submit{margin-top:12px}#destination-preview,.view-heading+p{overflow-wrap:anywhere}.asset-card .card-content{padding:20px 16px}.asset-card:has(.asset-select) .card-content h2{padding-left:30px;min-height:28px}.asset-details dd{white-space:pre-wrap}.asset-issue{font-size:12px;font-weight:700}.created-notice span{min-width:0}.created-notice a{flex-shrink:1}#source-links a,#collection-links a{overflow-wrap:anywhere;min-width:0}#reload{border:1px solid var(--line);font-size:12px}#sample-paths{margin-top:14px;color:var(--gold)}.card-caption{white-space:pre-wrap;overflow-wrap:anywhere}#create-panel{scroll-margin-top:20px}
-
-.asset-reader{border-top:1px solid #9b5151;margin-top:14px;padding-top:10px}.asset-reader summary{cursor:pointer;min-height:32px}.full-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}.material-button,.source-actions button{color:#400a0a;border:1px solid #9b5151;margin:6px 0;padding:8px;max-width:100%;overflow-wrap:anywhere}.material-result a{display:block;color:#400a0a;font-size:12px;overflow-wrap:anywhere}.material-preview{display:block;width:100%;max-height:360px;object-fit:contain}.source-actions{display:flex;gap:6px;flex-wrap:wrap}.known-source{border:1px solid var(--line);margin:4px;padding:8px;overflow-wrap:anywhere}#pick-destination,#pick-existing{margin:10px 10px 0 0}#known-sources h2{font-size:15px}.source-input button{min-height:40px}
-@scope (#launcher) {
-:root{font:15px/1.5 "Noto Sans TC","Microsoft JhengHei","PingFang TC",system-ui,sans-serif;color:#fff;background:#601818;--bg:#601818;--panel:#6d1c1c;--card:#ea9999;--line:#000;--accent:#000;--accent-hi:#2a0505;--gold:#d4af37;--ink:#fff;--mut:#c09a9a;--mut-card:#400a0a;--chip:#7a2020;--chip-hi:#8a2828}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}button,input{font:inherit}button{border:1px solid var(--line);background:var(--chip);color:#fff;border-radius:3px;cursor:pointer;padding:8px 16px;white-space:nowrap}button:hover{background:var(--chip-hi)}button:disabled{opacity:.5;cursor:default}button.primary{background:var(--gold);border-color:#000;color:#000;font-weight:700}button.primary:hover{background:#f0c850}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}a{color:inherit}
-.entry-layout{min-height:100dvh;display:grid;grid-template-columns:minmax(260px,310px) minmax(0,1fr)}.vault-sidebar{border-right:2px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-width:0;padding:22px 14px}.brand{font-size:21px;font-weight:900;text-decoration:none;display:flex;align-items:center;gap:10px;padding:0 12px 20px}.brand span{font:28px Georgia,serif;color:var(--gold)}.sidebar-heading{padding:14px 12px 8px;border-top:1px solid var(--line);display:flex;align-items:baseline;gap:8px}.sidebar-heading h2{font-size:13px;font-weight:700;color:var(--mut);margin:0;flex:1}.sidebar-heading span{font-size:12px;color:var(--mut)}.vault-list{overflow:auto;min-height:90px;max-height:calc(100dvh - 190px)}.vault-row{display:flex;align-items:center;gap:5px;border-radius:3px;padding:3px 5px}.vault-row:hover,.vault-row:focus-within{background:var(--chip-hi)}.vault-open{min-width:0;width:100%;border:0;background:none;text-align:left;padding:9px 8px;display:flex;flex-direction:column;white-space:normal}.vault-open:hover{background:none}.vault-title{font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.vault-path{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}.vault-close{border:0;color:#fff;font-size:12px;padding:5px;align-self:flex-start}.empty-list{padding:12px;color:var(--mut);font-size:13px}.sidebar-note{margin-top:auto;padding:12px;color:var(--mut);font-size:12px}
-.sidebar-note a{color:var(--gold);display:inline-block;margin-top:8px}
-.entry-main{min-width:0;display:grid;place-items:center;padding:40px 28px}.entry-content{width:min(670px,100%)}#status{font-size:13px;color:var(--mut);margin:20px 4px 0;min-height:20px;overflow-wrap:anywhere}#status:empty{min-height:0;margin:0}
-#folder-filter{display:block;width:calc(100% - 28px);margin:0 14px 10px}
-
-#form{border:2px solid var(--line);border-radius:3px;padding:28px;background:var(--panel);box-shadow:0 2px 8px #0003}#form h1{font-size:22px;margin:12px 0 4px;font-weight:900}.form-intro{color:var(--mut);font-size:13px;margin:0 0 22px}.folder-picker{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--card);color:#000}.picker-heading{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #400a0a}.picker-heading h2{font-size:14px;margin:0;font-weight:900}.picker-heading>div{display:flex;gap:4px}.picker-heading button{border:0;padding:5px 8px;font-size:12px;background:#000;color:#fff}.picker-heading button:hover{background:var(--accent-hi)}.folder-picker label{display:block;padding:12px 14px 2px;color:var(--mut-card);font-size:12px}.path-row{display:flex;gap:6px;padding:0 14px 10px}.path-row input{flex:1;min-width:0}.path-row button{padding:6px 10px;background:#000;color:#fff}.path-row button:hover{background:var(--accent-hi)}input{border:1px solid #000;border-radius:3px;padding:8px 10px;background:var(--card);color:#000}input::placeholder{color:var(--mut-card)}#folders{height:194px;overflow:auto;border-top:1px solid #400a0a;border-bottom:1px solid #400a0a;padding:4px}.folder-item{display:block;width:100%;border:0;text-align:left;overflow:hidden;text-overflow:ellipsis;padding:7px 10px;white-space:nowrap;background:transparent;color:#000}.folder-item:hover{background:#f4b4b4}.folder-item::before{content:'▸';color:var(--mut-card);margin-right:10px}.folder-status{min-height:20px;font-size:12px;color:var(--mut-card);padding:5px 14px;margin:0;overflow-wrap:anywhere}.folder-picker .subtle{border:0;margin:0 10px 8px;background:#000;color:#fff;font-size:12px;white-space:normal;text-align:left}.folder-picker .subtle:hover{background:var(--accent-hi)}.selection-note{font-size:12px;color:var(--mut);overflow-wrap:anywhere;min-height:20px;margin:12px 0}.form-actions{display:flex;gap:8px;flex-wrap:wrap}[hidden]{display:none!important}
-@media(max-width:680px){.entry-layout{display:flex;flex-direction:column}.vault-sidebar{border-right:0;border-bottom:2px solid var(--line);padding:10px 14px 8px}.brand{padding:0 4px 6px}.sidebar-heading{padding:6px 4px}.vault-list{max-height:170px;min-height:0}.sidebar-note{display:none}.entry-main{display:block;padding:26px 16px}#form{padding:18px}.picker-heading{flex-wrap:wrap}}
-
-.workspace-link{display:block;margin:16px 0;padding:12px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none}
-}
-#launcher{--bg:#601818;--line:#000;--mut:#dfbcbc;--mut-card:#400a0a;--chip:#7a2020;--chip-hi:#8a2828;--accent:#000;--accent-hi:#2a0505}
-#launcher .entry-main{padding:28px clamp(16px,5vw,72px)}#launcher .entry-content{width:min(100%,680px)}#launcher .folder-picker{margin-bottom:16px}#launcher .vault-open{text-decoration:none}
-#workspace-shell header{gap:12px}#workspace-shell header .brand{flex-shrink:0}#workspace-shell header #search{margin-right:auto;width:min(700px,50vw);padding:10px 14px}#workspace-shell header #new{min-width:42px;color:var(--gold);font-size:22px}
-#composer.keep{max-width:600px;margin:0 auto 25px;padding:0}#composer .capture-line{display:flex;width:100%;justify-content:space-between;text-align:left;padding:13px 18px;color:var(--muted)}#expanded{padding:14px 16px 10px}#expanded input,#expanded textarea{background:transparent;color:#fff;border:0;padding:4px 0;width:100%;font:inherit}#expanded input{font-weight:700}#expanded textarea{min-height:100px;resize:vertical}#expanded input::placeholder,#expanded textarea::placeholder{color:var(--muted)}.note-toolbar{display:flex;justify-content:end;gap:8px}#chet-tools{margin:16px 0;color:var(--muted)}#chet-tools summary{cursor:pointer;font-size:13px}#chet-tools .keep{color:white}
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(max-width:650px){#workspace-shell header #search{order:5;width:100%;flex-basis:100%}#workspace-shell header .manage-link{margin-left:auto}#workspace-shell header #new{min-width:32px;padding:0 5px}#launcher .entry-main{padding-top:20px}}
-.tag-chip{color:inherit;border:1px solid var(--line);border-radius:20px;padding:3px 10px;min-height:31px;font-size:12px}.tag-chip:hover{background:var(--hover)}.asset-card .tag-chip{color:#400a0a;border-color:#9b5151}.asset-card .tag-chip:hover{background:#f0aaaa}.tag-chip span{margin-left:6px;font-size:11px;opacity:.8}#active-tags{margin:0 0 12px}#active-tags:empty{display:none}#note-tags .chip{color:var(--muted)}#new-tag-dialog .create-row{flex-wrap:wrap}#new-tag-dialog .create-row input{width:auto;min-width:120px}#source-links:empty{display:none}
-/* The demo adds tag filters and membership controls to the existing Chet shell. */
-nav button.tag-filter,nav button.add-library{font:inherit;font-size:14px;display:flex;align-items:center;text-align:left;justify-content:space-between;gap:8px;width:100%;padding:12px 18px 12px 24px;border-radius:0 26px 26px 0;overflow-wrap:anywhere}
-nav button.tag-filter[aria-pressed=true]{background:#8a2828;box-shadow:inset 3px 0 var(--gold)}
-.tag-label{min-width:0}.tag-count{font-size:11px;color:var(--muted);flex-shrink:0}
-.tag-filter:disabled{opacity:.65;border-style:dashed;border-color:var(--line)}
-.manage-link{margin-left:auto}.keep+.keep{margin-top:0}.read-warning:empty{display:none}.read-warning:not(:empty){border-left:3px solid var(--gold);background:#400a0a;padding:10px 14px}
-.view-actions,.result-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.result-tools select,.manage-select{background:var(--card);border:1px solid #000;border-radius:4px;color:#000;font:inherit;padding:7px;max-width:100%;min-width:0}
-.result-tools select:focus-visible,.manage-select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.asset-reader,.member-controls{border-top:1px solid #9b5151;margin-top:10px;padding-top:8px;font-size:12px}.member-controls summary{cursor:pointer;min-height:30px}
-.asset-card .source-opinions{margin:7px 0 11px;padding-left:9px;border-left:2px solid #9b5151;font-size:12px}.source-opinions p{margin:0 0 3px;overflow-wrap:anywhere}
-.source-opinions strong{color:#400a0a}.card-content h2,.member-row span{overflow-wrap:anywhere}.member-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:4px 0}.member-row:last-child{border-bottom:0}.member-row span{min-width:0}
-.member-row button{min-height:34px;font-size:12px;flex-shrink:0;border-color:var(--line)}.asset-card .member-row button{border-color:#9b5151}.asset-card .member-row button:hover:not(:disabled){background:#f0aaaa}.tag-status{font-size:12px;margin-top:9px;color:#ffe19b;overflow-wrap:anywhere}
-.asset-card .tag-status{color:#400a0a}.tag-status:empty{display:none}.asset-card .full-body{overflow-wrap:anywhere}.asset-card.missing h2{color:#400a0a}
-.inline-note{margin:10px 0 0}.identity-note button{border-color:var(--line);min-height:36px}.entry-panel li{overflow-wrap:anywhere}.open-samples{display:inline-block;margin-top:8px;background:var(--gold);border:1px solid #000;border-radius:4px;color:#000;padding:9px 14px;font-weight:700;text-decoration:none}
-#tag-manager{scroll-margin-top:12px}#manager-rows{margin-top:9px}
-.asset-open{color:#000;min-height:28px;padding:0;text-align:left;font-weight:700;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}
-.asset-open:hover{background:transparent;color:#531717}.source-actions button{min-height:34px;font-size:11px;padding:5px 8px}
-.asset-card{cursor:pointer}.asset-card button,.asset-card summary{cursor:pointer}.asset-card .asset-open{display:block;width:100%}
-.reader-dialog{width:min(820px,calc(100% - 40px));max-height:calc(100% - 65px);margin:45px auto auto;overflow:auto;padding:20px 30px 35px;background:var(--panel);color:#fff;border:1px solid var(--line);border-top:4px solid #000;border-radius:10px;box-shadow:0 8px 25px #0004}
-.reader-dialog::backdrop{background:#0008;backdrop-filter:blur(1px)}.reader-dialog h2{font-size:25px;line-height:1.4;margin:8px 0 16px;overflow-wrap:anywhere}.reader-dialog h2:focus{outline:none}
-.reader-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}.reader-controls p{margin:0}.reader-dialog .chip{border-color:var(--line);color:var(--muted)}.reader-dialog .full-body{margin-top:16px}
-.reader-preview{margin-top:18px}.reader-preview h3{font-size:15px;margin:0 0 9px}
-.reader-material{width:fit-content;max-width:100%;overflow-wrap:anywhere}.reader-material summary{display:grid;gap:4px;cursor:pointer;font-size:12px;color:var(--muted)}
-.reader-file-type{display:grid;place-items:center;width:142px;max-width:100%;height:100px;border-radius:7px;background:#260909;color:var(--gold);font-size:24px}
-/* Capture's reader-overlay → reader-sheet structure, adapted to a native dialog. */
-#asset-page{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:45px 20px;border:0;background:transparent;color:#fff;overflow:auto}
-#asset-page[open]{display:flex;align-items:flex-start;justify-content:center}#asset-page::backdrop{background:#0007;backdrop-filter:blur(1px)}
-.reader-sheet{width:min(820px,100%);min-width:0;padding:20px 30px 35px;border:1px solid var(--line);border-top:4px solid #000;border-radius:10px;background:var(--panel);box-shadow:0 8px 25px #0004}
-.reader-sheet .reader-controls{justify-content:flex-end;gap:5px}.reader-sheet #close-asset{width:38px;min-height:38px;border-radius:50%;padding:0;font-size:20px}
-.reader-sheet #reader-title{font-size:25px;line-height:1.4;margin:8px 0 16px;overflow-wrap:anywhere;outline:none}.reader-sheet #reader-context{margin:0 0 5px;font-size:12px;color:var(--muted)}
-.reader-sheet #reader-tags{margin-bottom:20px}.reader-sheet #reader-tags .tag-chip{color:var(--muted)}.reader-sheet .article{font-size:16px;line-height:1.8;margin-top:25px;white-space:pre-wrap;overflow-wrap:anywhere}
-.reader-sheet .reader-preview{margin-top:0}.reader-sheet .reader-preview h2{font-size:15px;margin:0 0 10px}
-@media(max-width:650px){#asset-page{padding:15px 10px}.reader-sheet{padding:12px 16px 25px}}
-@media(max-width:650px){.reader-dialog{width:calc(100% - 20px);max-height:calc(100% - 30px);margin:15px auto auto;padding:12px 18px 25px}}
-@media(max-width:650px){#source-links{width:100%}nav button.tag-filter,nav button.add-library{width:auto;min-height:40px;padding:7px 10px;border-radius:4px;font-size:12px;gap:4px}nav button.tag-filter[aria-pressed=true]{box-shadow:inset 0 -2px var(--gold)}.result-tools{width:100%}.result-tools .search-label{min-width:0}.result-tools select{width:auto}.sidebar-foot{padding-top:0}.entry-panel .intro{margin-bottom:12px}}
-  </style>
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <div id="launcher"><section id="entry-page" class="entry-layout" aria-labelledby="entry-title">
-    <aside class="vault-sidebar"><a class="brand" href="#/open"><span aria-hidden="true">Z</span> Zafkiel</a><div class="sidebar-heading"><h2>最近使用的資產庫</h2></div><div class="vault-list"><a class="vault-open" href="#/home"><strong class="vault-title">我的資產庫</strong><small class="vault-path">Chet · 合成工作庫</small></a></div></aside>
-    <main class="entry-main"><div class="entry-content"><form id="open-vault"><h1 id="entry-title" tabindex="-1">開啟資產庫</h1><p class="form-intro">Chet · 合成示範資料</p><div class="folder-picker"><div class="picker-heading"><h2>選擇資料夾</h2></div><label for="browse-path">目前位置</label><div class="path-row"><input id="browse-path" value="X:/Samples" readonly></div><p class="folder-status">已選取示範資料夾。</p></div><p class="selection-note">目前選取：我的資產庫</p><div class="form-actions"><button class="primary open-samples" type="submit">開啟資產庫</button></div></form></div></main>
+    <aside class="vault-sidebar"><a class="brand" href="#/open"><span aria-hidden="true">Z</span> Zafkiel</a><div class="sidebar-heading"><h2>最近使用的資產庫</h2></div><div class="vault-list"><a class="vault-open" href="#/home"><strong id="work-name" class="vault-title">工作庫</strong><small class="vault-path">Chet · OpenUSD</small></a></div></aside>
+    <main class="entry-main"><div class="entry-content"><form id="open-vault"><h1 id="entry-title" tabindex="-1">開啟資產庫</h1><p class="form-intro">Chet · 功能原型</p><div class="folder-picker"><div class="picker-heading"><h2>選擇資料夾</h2></div><label for="browse-path">目前位置</label><div class="path-row"><input id="browse-path" value="本機服務已設定工作庫" readonly></div><p class="folder-status">來源由啟動時登記，普通操作只保存至工作庫。</p></div><p id="work-selection" class="selection-note">目前選取：工作庫</p><p id="launch-status" role="status"></p><div class="form-actions"><button class="primary open-samples" type="submit">開啟資產庫</button></div></form></div></main>
   </section></div>
   <div id="workspace-shell" hidden>
   <header><a class="brand" href="#/home"><span aria-hidden="true">Z</span> Zafkiel</a><label class="sr-only" for="search">搜尋資產</label><input id="search" type="search" placeholder="搜尋" autocomplete="off"><a class="manage-link" href="#/open">我的資產庫</a><button id="new" type="button" aria-label="新增記事" title="新增記事">＋</button></header>
   <div class="layout">
     <aside><nav aria-label="資產導覽">
       <a id="home-link" href="#/home">首頁 <span>全部資產</span></a>
-      <h2>相關 tag</h2><div id="source-links"></div>
+      <h2>Tag</h2><div id="source-links"></div>
       <button id="create-empty" class="add-library" type="button">＋ 建立空 tag</button>
       <button id="show-tags" class="add-library" type="button">所有 tag</button>
-    </nav><div class="sidebar-foot"><p>合成資料 · 重新整理會重設</p></div></aside>
+    </nav><div class="sidebar-foot"><p>已發布的工作庫可重開</p></div></aside>
     <main>
       <p id="read-status" class="read-warning" role="status"></p>
       <section id="tag-directory" hidden aria-labelledby="directory-title"><p class="eyebrow">標籤目錄</p><h1 id="directory-title" tabindex="-1">所有 tag</h1><div id="directory-tags" class="chips"></div></section>
       <section id="workspace-page" aria-labelledby="view-title">
-        <article id="composer" class="keep" aria-label="新增記事"><button id="open" class="capture-line" type="button" aria-controls="expanded" aria-expanded="false">寫記事…<span aria-hidden="true">▧</span></button><form id="expanded" hidden><label class="sr-only" for="note-title">標題</label><input id="note-title" placeholder="標題" maxlength="200"><label class="sr-only" for="note-body">正文</label><textarea id="note-body" placeholder="輸入記事內容…"></textarea><div id="note-tags" class="chips" aria-label="記事將加入的 tag"></div><p id="note-status" class="hint" role="status"></p><div class="note-toolbar"><button id="cancel-note" type="button">取消</button><button id="complete" type="submit">關閉</button></div></form></article>
+        <article id="composer" class="keep" aria-label="新增記事"><button id="open" class="capture-line" type="button" aria-controls="expanded" aria-expanded="false">寫記事…<span aria-hidden="true">▧</span></button><form id="expanded" hidden><label class="sr-only" for="note-title">標題</label><input id="note-title" placeholder="標題" maxlength="200"><label class="sr-only" for="note-body">正文</label><textarea id="note-body" placeholder="輸入記事內容…"></textarea><div id="note-tags" class="chips" aria-label="記事將加入的 tag"></div><select id="note-add-tag" class="manage-select" aria-label="為記事加入 tag"></select><p id="note-status" class="hint" role="status"></p><button id="note-recheck" type="button" hidden>重新核對保存</button><div class="note-toolbar"><button id="cancel-note" type="button">取消</button><button id="complete" type="submit">儲存</button></div></form></article>
         <div class="view-heading"><div><p class="eyebrow">多庫總覽</p><h1 id="view-title" tabindex="-1">首頁</h1></div></div>
         <div id="active-tags" class="chips" aria-label="已選 tag"></div>
-        <div class="view-actions"><button id="reload" type="button">重新讀取來源</button><button id="add-to-tag" class="primary" type="button" aria-controls="tag-manager" aria-expanded="false" hidden>加入資產</button></div>
+        <div class="view-actions"><button id="add-to-tag" class="primary" type="button" aria-controls="tag-manager" aria-expanded="false" hidden>加入資產</button><button id="open-import" type="button">匯入資產</button></div>
         <section id="tag-manager" class="keep" aria-labelledby="manage-heading" hidden>
           <div class="selection-row"><strong id="manage-heading">加入既有資產</strong><button id="close-manager" type="button">關閉</button></div>
-          <label for="manage-tag">目標 tag </label><select id="manage-tag" class="manage-select"></select><div id="manager-rows"></div><p id="manager-status" class="tag-status" role="status"></p>
+          <label for="manage-tag">目標 tag </label><select id="manage-tag" class="manage-select"></select><label for="candidate-query">搜尋既有資產</label> <input id="candidate-query" type="search"><div id="manager-rows"></div><button id="more-candidates" type="button" hidden>顯示更多候選</button><p id="manager-status" class="tag-status" role="status"></p>
         </section>
         <p id="membership-status" class="tag-status" role="status"></p>
         <div class="results-bar"><p id="asset-count" role="status"></p><div class="result-tools"><label class="search-label" for="sort">排序<select id="sort"><option value="asc">Stage 標題 ↑</option><option value="desc">Stage 標題 ↓</option></select></label></div></div>
-        <div id="assets" class="asset-grid"></div><p id="empty-results" class="empty-results" hidden></p>
-        <details class="identity-note" id="scenario"><summary>模擬情境</summary><p>讓「影像檔案」暫時失聯，再用「重新讀取來源」模擬恢復。</p><button id="toggle-a" type="button">模擬「影像檔案」離線</button> <button id="reset" type="button">重設 demo</button></details>
+        <div id="assets" class="asset-grid"></div><div id="empty-state" class="empty-results" hidden><p id="empty-results"></p><button id="reset-view" type="button">清除搜尋與篩選</button></div><button id="more-assets" type="button" hidden>顯示更多資產</button>
       </section>
       <noscript>請啟用 JavaScript。</noscript>
     </main>
   </div>
   </div>
+  <dialog id="import-dialog" class="reader-dialog" aria-labelledby="import-heading">
+    <h2 id="import-heading">匯入資產</h2>
+    <p>選擇 JSONL 檔案，每行一筆資產。可選擇要套用的 tag，素材以原始路徑登記。</p>
+    <form id="import-form">
+      <label for="import-file">JSONL 檔案</label> <input id="import-file" type="file" accept=".jsonl,.ndjson" required>
+      <label id="import-tag-option"><input id="import-apply-tags" type="checkbox">套用目前選取的 tag</label>
+      <p id="import-status" role="status"></p>
+      <div class="form-actions"><button id="start-import" class="primary" type="submit">開始匯入</button><button id="close-import" type="button">關閉</button></div>
+    </form>
+  </dialog>
   <dialog id="new-tag-dialog" class="reader-dialog" aria-labelledby="new-tag-heading"><h2 id="new-tag-heading">建立空 tag</h2><form id="create-form"><div class="create-row"><label for="collection-name">tag 名稱</label><input id="collection-name" maxlength="36" autocomplete="off" required><button class="primary" type="submit">建立並開啟</button><button id="cancel-tag" type="button">取消</button></div><p id="name-error" role="alert"></p></form></dialog>
   <dialog id="asset-page" class="reader-overlay" aria-labelledby="reader-title">
     <div class="reader-sheet">
       <div class="reader-controls"><button id="close-asset" type="button" aria-label="關閉資產" title="關閉資產">×</button></div>
-      <p id="reader-context"></p><h1 id="reader-title" tabindex="-1"></h1><div class="chips" id="reader-tags"></div>
-      <section id="reader-preview" class="reader-preview" aria-labelledby="reader-preview-title"><h2 id="reader-preview-title">檔案預覽（1）</h2><details id="reader-material" class="reader-material"><summary><span id="reader-file-type" class="reader-file-type" aria-hidden="true"></span><span id="reader-material-name"></span></summary><p class="hint">合成素材的登記資料。</p></details></section>
-      <article id="reader-body" class="article"></article>
+      <p id="reader-context"></p><h1 id="reader-title" tabindex="-1"></h1>
+      <section class="reader-tag-editor" aria-label="資產 tag">
+        <div class="chips" id="reader-tags"></div>
+        <div class="chips" id="reader-quick-tags" aria-label="快速加入 tag"></div>
+        <details id="reader-tag-picker">
+          <summary>更多 tag</summary>
+          <div class="reader-tag-options">
+            <label class="sr-only" for="reader-tag-query">搜尋既有 tag</label>
+            <input id="reader-tag-query" type="search" placeholder="搜尋 tag" autocomplete="off">
+            <div id="reader-tag-choices" class="chips"></div>
+          </div>
+        </details>
+        <p id="reader-tag-status" class="hint" role="status"></p>
+      </section>
+      <section id="reader-sources" aria-label="資產版本" hidden>
+        <div id="reader-opinions"></div><div id="reader-source-actions" class="source-actions"></div>
+      </section>
+      <section id="reader-preview" class="reader-preview" aria-labelledby="reader-preview-title"><h2 id="reader-preview-title">檔案預覽（1）</h2><div id="reader-materials" class="source-actions"></div><div id="material-result" class="material-result"></div></section>
+      <p id="reader-issues" class="hint" role="status"></p><article id="reader-body" class="article"></article>
     </div>
   </dialog>
-  <script>
-  'use strict';
-  const fixtures = [
-    {id:'north',body:'日出前的北堤。霧把遠處的燈和堤線隔開。',material:'北堤照片.jpg',titles:{archive:'北堤，凌晨五點',coast:'北堤晨霧'}},
-    {id:'tide',body:'記錄漲退潮時間及觀察位置。',material:'潮位.txt',titles:{archive:'潮位觀測筆記'}},
-    {id:'station',body:'舊測候站外牆與海側入口。',material:'測候站.jpg',titles:{archive:'舊測候站'}},
-    {id:'route',body:'從漁港沿岸到防波堤的步行路線。',material:'路線圖.pdf',titles:{coast:'防波堤路線圖'}},
-    {id:'sound',body:'黎明時在岸邊錄下的環境聲。',material:'環境音.wav',titles:{archive:'岸邊環境音',coast:'岸邊環境音'}},
-    {id:'poster',body:'把北堤照片留在封面的版面提案。',material:'封面.pdf',titles:{picks:'展覽封面提案'}},
-  ];
-  const sourceTags = [
-    {id:'archive',name:'影像檔案',members:['north','tide','station','sound']},
-    {id:'coast',name:'海岸計畫',members:['north','route','sound']},
-    {id:'picks',name:'展覽選件',members:['north','poster']},
-  ];
-  const $ = id => document.getElementById(id);
-  const collator = new Intl.Collator('zh-Hant');
-  const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let assets,tags,changes,filters,unavailable,manager,managerMode,nextTag,noteSequence,directory;
-  const tagById = id => tags.find(tag=>tag.id===id);
-  const hasMember = (tag,id) => changes.get(tag.id)?.get(id) ?? tag.members.includes(id);
-  const memberTags = id => tags.filter(tag=>!unavailable.has(tag.id)&&hasMember(tag,id));
-  const knownAssets = () => assets.filter(asset=>asset.local||memberTags(asset.id).length);
-  // The fixtures contain direct title opinions in registration order. OpenUSD supplies the resolved title in a real read.
-  const opinions = asset => asset.local?[{tag:{id:'work',name:'工作庫'},value:asset.title||'（空標題）'}]:sourceTags.flatMap(tag=>!unavailable.has(tag.id)&&Object.hasOwn(asset.titles,tag.id)?[{tag,value:asset.titles[tag.id]}]:[]);
-  const title = asset => opinions(asset)[0]?.value ?? '';
-  const displayTitle = asset => title(asset)||'來源無法讀取';
-
-  function reset() {
-    assets=[...fixtures];tags=[...sourceTags];changes=new Map();filters=new Set();unavailable=new Set();manager=null;managerMode=null;nextTag=1;noteSequence=0;directory=false;
-    resetNote();
-    $('search').value='';$('sort').value='asc';$('create-form').reset();$('name-error').textContent='';$('membership-status').textContent='';$('manager-status').textContent='';
-    render();
-  }
-  function sorted(records){
-    const direction=$('sort').value==='desc'?-1:1;
-    return records.sort((a,b)=>{
-      const aa=title(a),bb=title(b);
-      if(!aa||!bb)return Number(!aa)-Number(!bb)||a.id.localeCompare(b.id);
-      return direction*collator.compare(aa,bb)||a.id.localeCompare(b.id);
-    });
-  }
-  function setRoute({focus=false}={}){
-    const open=location.hash!=='#/home';
-    $('launcher').hidden=!open;$('workspace-shell').hidden=open;$('workspace-page').hidden=open||directory;$('tag-directory').hidden=open||!directory;
-    if(focus) $(open?'entry-title':'view-title').focus();
-    render();
-  }
-  function renderNav(shown){
-    const atHome=location.hash==='#/home'&&!directory&&!filters.size;
-    if(atHome)$('home-link').setAttribute('aria-current','page');else $('home-link').removeAttribute('aria-current');
-    const counts=new Map();
-    for(const asset of shown)for(const tag of memberTags(asset.id))counts.set(tag.id,(counts.get(tag.id)||0)+1);
-    $('source-links').innerHTML=tags.filter(tag=>counts.has(tag.id)).map(tag=>`<button class="tag-filter" type="button" data-action="filter" data-id="${tag.id}" aria-pressed="${filters.has(tag.id)}"><span class="tag-label">${esc(tag.name)}</span><span class="tag-count">${counts.get(tag.id)} 筆</span></button>`).join('');
-    $('active-tags').innerHTML=[...filters].map(id=>{
-      const tag=tagById(id);
-      return `<button class="tag-chip" type="button" data-action="filter" data-id="${id}" aria-label="移除篩選 ${esc(tag.name)}">${esc(tag.name)}${unavailable.has(id)?'（讀取失敗）':''} ×</button>`;
-    }).join('');
-    $('note-tags').innerHTML=[...filters].map(id=>`<span class="chip">${esc(tagById(id).name)}</span>`).join('');
-    if(directory)$('directory-tags').innerHTML=tags.map(tag=>`<button class="tag-chip" type="button" data-action="open-tag" data-id="${tag.id}" ${unavailable.has(tag.id)?'disabled':''}>${esc(tag.name)} <span>${unavailable.has(tag.id)?'讀取失敗':assets.filter(asset=>hasMember(tag,asset.id)).length}</span></button>`).join('');
-    $('add-to-tag').hidden=![...filters].some(id=>!unavailable.has(id));
-    $('add-to-tag').setAttribute('aria-expanded',String(managerMode==='add'));
-  }
-  function memberButton(tag,asset,mode) {
-    const member=hasMember(tag,asset.id),blocked=unavailable.has(tag.id)||(!member&&!title(asset));
-    const name=mode==='asset'?tag.name:displayTitle(asset);
-    return `<div class="member-row"><span>${esc(name)}${blocked?'（暫時無法讀取）':''}</span><button type="button" data-action="member" data-mode="${mode}" data-tag="${tag.id}" data-id="${asset.id}" aria-label="${blocked?'無法管理':member?'移出':'加入'} ${esc(name)}" ${blocked?'disabled':''}>${blocked?'不可用':member?'移出':'加入'}</button></div>`;
-  }
-  function renderManager(){
-    $('tag-manager').hidden=!managerMode;
-    if(!managerMode)return;
-    const tag=tagById(manager),choices=tags.filter(item=>filters.has(item.id));
-    $('manage-tag').innerHTML='<option value="" disabled>請選擇一個目標 tag</option>'+choices.map(item=>`<option value="${item.id}" ${unavailable.has(item.id)?'disabled':''}>${esc(item.name)}${unavailable.has(item.id)?'（不可用）':''}</option>`).join('');
-    $('manage-tag').value=manager||'';
-    let content;
-    if(!tag)content='<p class="hint">請先指定一個要加入資產的 tag。</p>';
-    else if(unavailable.has(tag.id))content='<p class="hint">暫時無法讀取這個 tag 的成員。</p>';
-    else {
-      const candidates=sorted(knownAssets().filter(asset=>!hasMember(tag,asset.id)&&title(asset)));
-      content='<p class="hint">選擇工作庫中的既有資產。</p>'+(candidates.map(asset=>memberButton(tag,asset,'add')).join('')||'<p class="hint">沒有可加入的資產。</p>');
-    }
-    $('manager-rows').innerHTML=content;
-  }
-  function renderCard(asset, expanded){
-    const rows=opinions(asset),conflict=new Set(rows.map(item=>item.value)).size>1,tagsForAsset=memberTags(asset.id);
-    return `<article class="asset-card${rows.length?'':' missing'}" data-asset-id="${asset.id}">
-      <div class="card-content"><h2><button class="asset-open" type="button" data-action="open-asset" data-id="${asset.id}" aria-label="開啟 ${esc(displayTitle(asset))}">${esc(displayTitle(asset))}</button></h2><p class="card-caption">${rows.length?esc(asset.body):'已知成員，來源意見暫時無法讀取。'}</p>
-      <div class="chips">${tagsForAsset.map(tag=>`<button class="tag-chip" type="button" data-action="open-tag" data-id="${tag.id}">${esc(tag.name)}</button>`).join('')}</div>
-      <p class="source-badge">${tagsForAsset.length} 個 tag${rows.length&&asset.material?' · 1 個素材':''}</p>
-      ${conflict?`<div class="source-opinions">${rows.map(({tag,value},i)=>`<p><strong>${esc(tag.name)}${i===0?' · 組合值':''}</strong> ${esc(value)}</p>`).join('')}</div>`:''}
-      ${rows.length?`<details class="asset-reader" data-asset-detail="reader" ${expanded.has(asset.id+':reader')?'open':''}><summary>閱讀內容與素材</summary><p class="full-body">${esc(asset.body)}</p>${asset.material?`<p class="card-caption">${esc(asset.material)}（示意）</p>`:''}</details>`:''}
-      ${rows.length&&!asset.local?`<div class="source-actions">${rows.map(({tag})=>`<button type="button" data-action="open-asset" data-id="${asset.id}" data-tag="${tag.id}">在「${esc(tag.name)}」開啟</button>`).join('')}</div>`:''}
-      <details class="member-controls" data-asset-detail="member" ${expanded.has(asset.id+':member')?'open':''}><summary>管理資產的 tag</summary>${tags.map(tag=>memberButton(tag,asset,'asset')).join('')}<p class="tag-status" data-feedback="${asset.id}" role="status"></p></details></div></article>`;
-  }
-  function openAsset(asset,origin){
-    const rows=opinions(asset),source=rows.find(({tag})=>tag.id===origin);
-    $('reader-context').textContent=source?`${source.tag.name} · 來源資產`:'多庫總覽 · 資產內容';
-    $('reader-title').textContent=source?.value||displayTitle(asset);
-    $('reader-tags').innerHTML=memberTags(asset.id).map(tag=>`<button class="tag-chip" type="button" data-action="open-tag" data-id="${tag.id}">${esc(tag.name)}</button>`).join('');
-    $('reader-body').textContent=rows.length?asset.body:'目前無法讀取這筆資產的來源內容。';
-    $('reader-preview').hidden=!rows.length||!asset.material;
-    $('reader-material').open=false;
-    $('reader-material-name').textContent=rows.length?asset.material:'';
-    $('reader-file-type').textContent=rows.length?asset.material.split('.').pop().toUpperCase():'';
-    $('asset-page').showModal();
-    $('reader-title').focus();
-  }
-  function renderCards(){
-    const invalid=[...filters].some(id=>unavailable.has(id)),q=$('search').value.trim().toLocaleLowerCase();
-    const known=knownAssets();
-    const scoped=invalid?[]:known.filter(asset=>[...filters].every(id=>hasMember(tagById(id),asset.id)));
-    const shown=sorted(scoped.filter(asset=>[displayTitle(asset),asset.body,...memberTags(asset.id).map(tag=>tag.name)].join(' ').toLocaleLowerCase().includes(q)));
-    const expanded=new Set([...$('assets').querySelectorAll('details[open]')].map(detail=>detail.closest('[data-asset-id]').dataset.assetId+':'+detail.dataset.assetDetail));
-    $('asset-count').textContent=invalid?'篩選已暫停':`${q?`${shown.length} / `:''}${scoped.length} 筆${unavailable.size?'已知':''}資產`;
-    $('assets').innerHTML=shown.map(asset=>renderCard(asset,expanded)).join('');
-    $('empty-results').hidden=Boolean(shown.length);
-    $('empty-results').textContent=invalid?'這組篩選包含暫時無法讀取的 tag。返回首頁可查看已知資產。':(filters.size===1&&!q?'這個 tag 目前沒有資產。可以寫記事，或加入既有資產。':'沒有符合的資產。');
-    return shown;
-  }
-  function render(){
-    const focused=document.activeElement?.dataset;
-    const key=focused?.action&&[focused.action,focused.mode,focused.tag,focused.id];
-    renderNav(renderCards());renderManager();
-    if(location.hash==='#/home'){$('workspace-page').hidden=directory;$('tag-directory').hidden=!directory;}
-    $('view-title').textContent=filters.size?[...filters].map(id=>tagById(id).name).join(' ＋ '):'首頁';
-    $('read-status').textContent=unavailable.size?'影像檔案暫時無法讀取。總覽仍可查看，其成員與組合值可能不完整。':'';
-    $('toggle-a').disabled=unavailable.has('archive');
-    if(key)[...document.querySelectorAll('[data-action]')].find(el=>[el.dataset.action,el.dataset.mode,el.dataset.tag,el.dataset.id].every((value,i)=>value===key[i]))?.focus({preventScroll:true});
-  }
-  function setFilter(tag){
-    if(unavailable.has(tag)&&!filters.has(tag))return;
-    directory=false;
-    if(filters.has(tag))filters.delete(tag);else filters.add(tag);
-    $('membership-status').textContent='';
-    if(managerMode==='add'){manager=null;managerMode=null;}
-    if(location.hash==='#/open')location.hash='#/home';
-    render();
-  }
-  function toggleMember(tag,asset,mode){
-    if(unavailable.has(tag.id))return;
-    const member=hasMember(tag,asset.id);
-    if(!member&&!title(asset))return;
-    $('membership-status').textContent='';
-    const announce=message=>{
-      const region=mode==='asset'?$('assets').querySelector(`[data-feedback="${asset.id}"]`):$('manager-status');
-      (region||$('membership-status')).textContent=message;
-    };
-    if(member&&!asset.local&&memberTags(asset.id).length===1){announce('示範保留至少一個可讀 tag。');return;}
-    if(!changes.has(tag.id))changes.set(tag.id,new Map());
-    changes.get(tag.id).set(asset.id,!member);
-    render();announce(`${displayTitle(asset)}已${member?'從工作環境移出':'加入'}「${tag.name}」。`);
-    if(mode==='add')($('manager-rows').querySelector('button')||$('manage-tag')).focus({preventScroll:true});
-  }
-  document.addEventListener('click',event=>{
-    const button=event.target.closest('button[data-action]');
-    if(!button){
-      const card=event.target.closest('.asset-card');
-      if(card&&!event.target.closest('button,a,input,label,details')&&!String(window.getSelection()))card.querySelector('.asset-open').click();
-      if(event.target===$('asset-page'))$('asset-page').close();
-      return;
-    }
-    if(button.disabled)return;
-    const {action,id,tag,mode}=button.dataset;
-    if(action==='filter')setFilter(id);
-    if(action==='open-tag'){if($('asset-page').open)$('asset-page').close();openTag(id);}
-    if(action==='member')toggleMember(tagById(tag),assets.find(asset=>asset.id===id),mode);
-    if(action==='open-asset')openAsset(assets.find(asset=>asset.id===id),tag);
-  });
-  function openTag(id){
-    directory=false;filters=new Set([id]);manager=null;managerMode=null;$('search').value='';$('membership-status').textContent='';render();$('view-title').focus();
-  }
-  $('home-link').addEventListener('click',()=>{directory=false;filters.clear();manager=null;managerMode=null;$('membership-status').textContent='';render();});
-  $('show-tags').addEventListener('click',()=>{directory=true;render();$('directory-title').focus();});
-  $('create-empty').addEventListener('click',()=>{$('create-form').reset();$('name-error').textContent='';$('new-tag-dialog').showModal();$('collection-name').focus();});
-  $('cancel-tag').addEventListener('click',()=>$('new-tag-dialog').close());
-  function openManager(){
-    managerMode='add';
-    manager=filters.size===1?[...filters][0]:null;
-    $('manager-status').textContent='';
-    if(location.hash==='#/open')location.hash='#/home';
-    setRoute();$('manage-tag').focus();
-  }
-  $('add-to-tag').addEventListener('click',openManager);
-  $('close-manager').addEventListener('click',()=>{manager=null;managerMode=null;$('manager-status').textContent='';render();$('add-to-tag').focus();});
-  $('close-asset').addEventListener('click',()=>$('asset-page').close());
-  function showNote(open){if(open&&directory){directory=false;render();}$('open').hidden=open;$('open').setAttribute('aria-expanded',String(open));$('expanded').hidden=!open;if(open)$('note-title').focus();}
-  function resetNote(){$('expanded').reset();$('note-status').textContent='';showNote(false);}
-  $('open').addEventListener('click',()=>showNote(true));$('new').addEventListener('click',()=>showNote(true));
-  $('open-vault').addEventListener('submit',event=>{event.preventDefault();location.hash='#/home';});
-  $('cancel-note').addEventListener('click',()=>{resetNote();$('open').focus();});
-  $('expanded').addEventListener('submit',event=>{
-    event.preventDefault();const title=$('note-title').value,body=$('note-body').value;
-    if(title.trim()||body.trim()){
-      if([...filters].some(id=>unavailable.has(id))){$('note-status').textContent='選取的 tag 暫時無法讀取。請恢復讀取或移除該篩選後再儲存。';return;}
-      const id=`note-${++noteSequence}`;
-      assets.push({id,title,body,material:'',local:true});
-      for(const tag of filters){if(!changes.has(tag))changes.set(tag,new Map());changes.get(tag).set(id,true);}
-      const names=[...filters].map(tag=>tagById(tag).name).join('、');
-      manager=null;managerMode=null;$('search').value='';render();
-      $('membership-status').textContent=names?'已保存記事並加入 '+names+'。':'已儲存記事到合成工作庫。';
-    }
-    resetNote();$('open').focus();
-  });
-  $('manage-tag').addEventListener('change',event=>{manager=event.target.value;$('manager-status').textContent='';renderManager();});
-  $('create-form').addEventListener('submit',event=>{
-    event.preventDefault();const field=$('collection-name'),name=field.value.trim();
-    const duplicate=tags.some(tag=>tag.name.toLocaleLowerCase()===name.toLocaleLowerCase());
-    if(!name||duplicate){$('name-error').textContent=duplicate?'已有同名 tag。':'請輸入 tag 名稱。';field.focus();return;}
-    const created={id:`new-${nextTag++}`,name,members:[]};tags.push(created);
-    $('new-tag-dialog').close();openTag(created.id);
-  });
-  $('search').addEventListener('input',()=>{directory=false;render();});$('sort').addEventListener('change',render);
-  $('toggle-a').addEventListener('click',()=>{unavailable.add('archive');render();});
-  $('reload').addEventListener('click',()=>{unavailable.clear();render();});
-  $('reset').addEventListener('click',reset);
-  window.addEventListener('hashchange',()=>setRoute({focus:true}));
-  reset();setRoute();
-  </script>
+  <script type="module" src="./app.mjs"></script>
 </body>
 </html>
