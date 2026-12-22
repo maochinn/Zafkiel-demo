@@ -1,82 +1,167 @@
-<!doctype html>
+﻿<!doctype html>
 <html data-chet-mode="demo" lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="robots" content="noindex">
-  <title>多庫總覽 — Zafkiel</title>
+  <title>Chet · Stage 與資產庫 — Zafkiel</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div id="launcher"><section id="entry-page" class="entry-layout" aria-labelledby="entry-title">
-    <aside class="vault-sidebar"><a class="brand" href="#/open"><span aria-hidden="true">Z</span> Zafkiel</a><div class="sidebar-heading"><h2>最近使用的資產庫</h2></div><div class="vault-list"><a class="vault-open" href="#/home"><strong id="work-name" class="vault-title">工作庫</strong><small class="vault-path">Chet · OpenUSD</small></a></div></aside>
-    <main class="entry-main"><div class="entry-content"><form id="open-vault"><h1 id="entry-title" tabindex="-1">開啟資產庫</h1><p class="form-intro">Chet · 功能原型</p><div class="folder-picker"><div class="picker-heading"><h2>選擇資料夾</h2></div><label for="browse-path">目前位置</label><div class="path-row"><input id="browse-path" value="本機服務已設定工作庫" readonly></div><p class="folder-status">來源由啟動時登記，普通操作只保存至工作庫。</p></div><p id="work-selection" class="selection-note">目前選取：工作庫</p><p id="launch-status" role="status"></p><div class="form-actions"><button class="primary open-samples" type="submit">開啟資產庫</button></div></form></div></main>
-  </section></div>
-  <div id="workspace-shell" hidden>
-  <header><a class="brand" href="#/home"><span aria-hidden="true">Z</span> Zafkiel</a><label class="sr-only" for="search">搜尋資產</label><input id="search" type="search" placeholder="搜尋" autocomplete="off"><a class="manage-link" href="#/open">我的資產庫</a><button id="new" type="button" aria-label="新增記事" title="新增記事">＋</button></header>
+  <header>
+    <a class="brand" href="#/open"><span aria-hidden="true">Z</span> Zafkiel</a>
+    <span class="demo-badge">Chet · functional prototype</span>
+    <span class="manage-link">
+      <a href="#/open" id="vault-picker-link">開啟資產庫</a>
+      <a href="#/open" id="lightbox-picker-link" aria-label="Zafkiel 首頁" hidden>Zafkiel 首頁</a>
+    </span>
+    <a class="brand-guide" href="https://maochinn.github.io/brand/" target="_blank" rel="noopener noreferrer" aria-label="Brand Guide（開啟新分頁）">Brand Guide ↗</a>
+    <div id="selection-bar" class="selection-bar" role="toolbar" aria-label="已選取的資產" hidden>
+      <button type="button" id="selection-exit" title="取消選取（Esc）" aria-label="取消選取">✕</button>
+      <strong id="selection-title" role="status"></strong>
+      <div class="selection-actions">
+        <button type="button" id="bulk-tag" aria-haspopup="dialog" aria-expanded="false">新增標籤</button>
+        <button type="button" id="bulk-trash">丟進垃圾桶</button>
+      </div>
+    </div>
+  </header>
   <div class="layout">
-    <aside><nav aria-label="資產導覽">
-      <a id="home-link" href="#/home">首頁 <span>全部資產</span></a>
-      <h2>Tag</h2><div id="source-links"></div>
-      <button id="create-empty" class="add-library" type="button">＋ 建立空 tag</button>
-      <button id="show-tags" class="add-library" type="button">所有 tag</button>
-    </nav><div class="sidebar-foot"><p>已發布的工作庫可重開</p></div></aside>
+    <aside>
+      <nav aria-label="資產導覽">
+        <a id="home-link" aria-label="首頁" href="#/home">首頁 <span>Stage 總覽</span></a>
+        <a id="unsorted-link" href="#/unsorted" hidden>待歸類 <span id="unsorted-count"></span></a>
+        <h2>資產庫 <span id="vault-count">0</span></h2>
+        <a id="archive-link" href="#/archive" hidden>封存</a>
+        <a id="trash-link" href="#/trash" hidden>垃圾桶</a>
+        <p class="nav-note open-hint">已開啟 <span id="opened-count">0</span> · Stage＝開啟庫聯集</p>
+        <div id="vault-links" class="vault-nav"></div>
+        <div id="filter-bar" class="filter-bar" hidden><span id="filter-summary" role="status" aria-live="polite"></span><button type="button" id="clear-filters" aria-label="清除 tag 選擇" hidden>清除</button></div>
+        <button type="button" id="add-tag" class="add-tag-button" aria-haspopup="dialog" aria-expanded="false" hidden>＋ 加 tag</button>
+        <a href="#/open" class="add-library">＋ 開啟／關閉資產庫</a>
+        <form id="add-vault-form" class="add-tag" aria-label="加入資產庫">
+          <div class="selection-row">
+            <strong id="selection-count" role="status">已選 0 筆</strong>
+            <button type="button" id="clear-selection" disabled>清除</button>
+          </div>
+          <div class="add-tag-row">
+            <label class="sr-only" for="vault-input">資產庫名稱（新建或既有）</label>
+            <input id="vault-input" list="vault-suggestions" maxlength="60" placeholder="新建或既有庫名" autocomplete="off" aria-describedby="vault-help vault-error">
+            <datalist id="vault-suggestions"></datalist>
+            <button id="add-vault" type="submit" aria-label="加入資產庫" disabled>＋</button>
+          </div>
+          <div id="destination-wrap" hidden>
+            <label class="sr-only" for="destination">建立於父資料夾</label>
+            <input id="destination" autocomplete="off" placeholder="父資料夾完整路徑">
+          </div>
+          <p id="destination-preview" class="nav-note"></p>
+          <p id="vault-help" class="nav-note">勾選後加入庫（tag＝庫）。路徑只在資產上；刪庫不刪檔。</p>
+          <p id="vault-error" role="alert"></p>
+        </form>
+      </nav>
+      <div class="sidebar-foot"><p>本機 USD · 資產庫以引用保存<br>素材路徑掛在資產，不掛在庫</p><button id="reset" type="button" hidden>重設示範</button></div>
+    </aside>
     <main>
-      <p id="read-status" class="read-warning" role="status"></p>
-      <section id="tag-directory" hidden aria-labelledby="directory-title"><p class="eyebrow">標籤目錄</p><h1 id="directory-title" tabindex="-1">所有 tag</h1><div id="directory-tags" class="chips"></div></section>
-      <section id="workspace-page" aria-labelledby="view-title">
-        <article id="composer" class="keep" aria-label="新增記事"><button id="open" class="capture-line" type="button" aria-controls="expanded" aria-expanded="false">寫記事…<span aria-hidden="true">▧</span></button><form id="expanded" hidden><label class="sr-only" for="note-title">標題</label><input id="note-title" placeholder="標題" maxlength="200"><label class="sr-only" for="note-body">正文</label><textarea id="note-body" placeholder="輸入記事內容…"></textarea><div id="note-tags" class="chips" aria-label="記事將加入的 tag"></div><select id="note-add-tag" class="manage-select" aria-label="為記事加入 tag"></select><p id="note-status" class="hint" role="status"></p><button id="note-recheck" type="button" hidden>重新核對保存</button><div class="note-toolbar"><button id="cancel-note" type="button">取消</button><button id="complete" type="submit">儲存</button></div></form></article>
-        <div class="view-heading"><div><p class="eyebrow">多庫總覽</p><h1 id="view-title" tabindex="-1">首頁</h1></div></div>
-        <div id="active-tags" class="chips" aria-label="已選 tag"></div>
-        <div class="view-actions"><button id="add-to-tag" class="primary" type="button" aria-controls="tag-manager" aria-expanded="false" hidden>加入資產</button><button id="open-import" type="button">匯入資產</button></div>
-        <section id="tag-manager" class="keep" aria-labelledby="manage-heading" hidden>
-          <div class="selection-row"><strong id="manage-heading">加入既有資產</strong><button id="close-manager" type="button">關閉</button></div>
-          <label for="manage-tag">目標 tag </label><select id="manage-tag" class="manage-select"></select><label for="candidate-query">搜尋既有資產</label> <input id="candidate-query" type="search"><div id="manager-rows"></div><button id="more-candidates" type="button" hidden>顯示更多候選</button><p id="manager-status" class="tag-status" role="status"></p>
-        </section>
-        <p id="membership-status" class="tag-status" role="status"></p>
-        <div class="results-bar"><p id="asset-count" role="status"></p><div class="result-tools"><label class="search-label" for="sort">排序<select id="sort"><option value="asc">Stage 標題 ↑</option><option value="desc">Stage 標題 ↓</option></select></label></div></div>
-        <div id="assets" class="asset-grid"></div><div id="empty-state" class="empty-results" hidden><p id="empty-results"></p><button id="reset-view" type="button">清除搜尋與篩選</button></div><button id="more-assets" type="button" hidden>顯示更多資產</button>
+      <p id="status" role="status" aria-live="polite"></p>
+      <section id="entry-page" aria-labelledby="entry-title">
+        <div class="entry-panel">
+          <p class="eyebrow">CHET / 製造分身</p>
+          <h1 id="entry-title" tabindex="-1">開啟資產庫</h1>
+          <p class="intro">每個資產庫都是平等的成員名單。路徑在資產上；多庫可同時開進 Stage，同 ID 只顯示一張卡。</p>
+          <form id="open-form">
+            <fieldset><legend>選擇要開進 Stage 的庫</legend><div id="vault-picker"></div></fieldset>
+            <p class="hint">「日常素材」與「靈感收藏」都有「海岸散步」——開兩庫後 Stage 只一張卡、一份原檔。</p>
+            <button class="primary" id="open-submit" type="submit" disabled>套用開啟狀態</button>
+          </form>
+          <details class="secondary-open">
+            <summary>以路徑加入來源庫或開啟已保存庫</summary>
+            <form id="existing-form">
+              <label class="sr-only" for="existing-path">資產庫資料夾</label>
+              <input id="existing-path" placeholder="完整資料夾路徑" autocomplete="off">
+              <button id="existing-submit" class="primary" type="submit" disabled>加入／開啟</button>
+            </form>
+          </details>
+          <details id="new-lightbox" class="secondary-open" hidden>
+            <summary>新建 Lightbox</summary>
+            <form id="new-lightbox-form">
+              <label class="sr-only" for="new-lightbox-name">Lightbox 名稱</label>
+              <input id="new-lightbox-name" maxlength="60" placeholder="Lightbox 名稱" autocomplete="off">
+              <button id="new-lightbox-submit" class="primary" type="submit" disabled>建立並開啟</button>
+            </form>
+          </details>
+          <p class="demo-note">路徑只在資產上；移庫只丟名單，不刪資產／檔案。本頁接真實本機 USD。</p>
+        </div>
       </section>
-      <noscript>請啟用 JavaScript。</noscript>
+      <section id="workspace-page" hidden aria-labelledby="view-title">
+        <div class="view-heading">
+          <div><p id="view-kind" class="eyebrow"></p><h1 id="view-title" tabindex="-1"></h1></div>
+          <div class="view-actions">
+            <button type="button" id="remove-vault" hidden>移除此庫</button>
+            <a id="back-stage" href="#/home" hidden>← 回到完整 Stage</a>
+          </div>
+        </div>
+        <p id="view-description" class="intro"></p>
+        <article id="composer" class="keep" aria-label="新增資產" hidden>
+          <button type="button" id="open" class="capture-line" aria-expanded="false">新增資產…<span data-icon="image"></span></button>
+          <div id="expanded" hidden>
+            <p id="composer-context" hidden></p>
+            <label class="sr-only" for="title">標題</label>
+            <input id="title" placeholder="標題" maxlength="200" autocomplete="off">
+            <div id="rich-editor"></div>
+            <div id="selected-tags" class="chips"></div>
+            <section id="candidate-section" hidden aria-label="選擇匯入素材">
+              <div class="composer-selection-bar"><span id="composer-selection-count" data-composer="selection-count"></span><button type="button" id="all">全選</button><button type="button" id="none">取消全選</button></div>
+              <div id="candidates" class="media-grid"></div>
+            </section>
+            <div id="format-panel" hidden aria-label="文字格式">
+              <button type="button" data-format="bold" aria-label="粗體" title="粗體 Ctrl+B"><strong>B</strong></button>
+              <button type="button" data-format="italic" aria-label="斜體" title="斜體 Ctrl+I"><em>I</em></button>
+              <button type="button" data-format="bulletList" aria-label="項目清單" title="項目清單">≡</button>
+              <button type="button" data-format="heading" aria-label="標題段落" title="標題段落">H</button>
+              <button type="button" data-format="blockquote" aria-label="引言" title="引言">❞</button>
+            </div>
+            <div id="tags-panel" hidden>
+              <div id="tag-candidates" class="chips"></div>
+              <div class="composer-add-tag"><label class="sr-only" for="tag-input">新增標籤</label><input id="tag-input" maxlength="60" placeholder="新增標籤" autocomplete="off"><button type="button" id="composer-add-tag" data-composer="add-tag" aria-label="新增標籤">＋</button></div>
+            </div>
+            <div class="toolbar" aria-label="新增資產工具列">
+              <button type="button" id="format-toggle" class="icon-button" aria-label="文字格式" title="文字格式" aria-expanded="false"><span data-icon="format"></span></button>
+              <div class="tool-anchor">
+                <button type="button" id="attachment-toggle" class="icon-button" aria-label="加入圖片、檔案或資料夾" title="加入圖片、檔案或資料夾" aria-haspopup="menu" aria-expanded="false"><span data-icon="image"></span></button>
+                <div id="attachment-menu" class="tool-menu" role="menu" aria-label="加入素材" hidden>
+                  <button type="button" id="files-button" role="menuitem"><span data-icon="image"></span>圖片或檔案…</button>
+                  <button type="button" id="folder-button" role="menuitem"><span data-icon="folder"></span>資料夾…</button>
+                </div>
+              </div>
+              <div class="tool-anchor">
+                <button type="button" id="more-toggle" class="icon-button" aria-label="更多選項" title="更多選項" aria-haspopup="menu" aria-expanded="false"><span data-icon="more"></span></button>
+                <div id="more-menu" class="tool-menu" role="menu" aria-label="更多選項" hidden>
+                  <button type="button" id="tags-toggle" role="menuitem" aria-expanded="false"><span data-icon="tag"></span>標籤</button>
+                </div>
+              </div>
+              <button type="button" id="undo" class="icon-button" aria-label="復原文字輸入" title="復原 Ctrl+Z"><span data-icon="undo"></span></button>
+              <button type="button" id="redo" class="icon-button" aria-label="重做文字輸入" title="重做 Ctrl+Shift+Z"><span data-icon="redo"></span></button>
+              <span class="spacer"></span>
+              <button type="button" id="complete" class="close-note">關閉</button>
+            </div>
+          </div>
+        </article>
+        <div class="results-bar"><p id="asset-count"></p><label class="search-label" for="search">搜尋本頁<input id="search" type="search" placeholder="名稱或庫名" autocomplete="off"></label></div>
+        <div id="assets" class="asset-grid"></div>
+        <p id="empty-results" class="empty-results" hidden>沒有符合的資產。試試其他名稱或庫名。</p>
+        <details class="identity-note"><summary>這些資產如何組成目前的畫面？</summary><p id="identity-summary"></p><p>展開卡片可看 ID、prim path、原檔路徑（在資產上）與所屬庫名單。移除庫不會刪除資產或原檔。</p></details>
+      </section>
+      <div id="drop-hint" hidden>放開以加入素材</div>
+      <noscript>請啟用 JavaScript，以操作本機 USD prototype。</noscript>
     </main>
   </div>
+  <section id="asset-page" class="reader-overlay" role="dialog" aria-modal="true" aria-label="資產內容" hidden></section>
+  <div id="tag-menu" class="tag-menu" role="dialog" aria-labelledby="tag-menu-title" hidden>
+    <p id="tag-menu-title"></p>
+    <label class="sr-only" for="tag-menu-input">tag 名稱</label>
+    <input id="tag-menu-input" maxlength="60" autocomplete="off">
+    <div id="tag-menu-list" role="group"></div>
   </div>
-  <dialog id="import-dialog" class="reader-dialog" aria-labelledby="import-heading">
-    <h2 id="import-heading">匯入資產</h2>
-    <p>選擇 JSONL 檔案，每行一筆資產。可選擇要套用的 tag，素材以原始路徑登記。</p>
-    <form id="import-form">
-      <label for="import-file">JSONL 檔案</label> <input id="import-file" type="file" accept=".jsonl,.ndjson" required>
-      <label id="import-tag-option"><input id="import-apply-tags" type="checkbox">套用目前選取的 tag</label>
-      <p id="import-status" role="status"></p>
-      <div class="form-actions"><button id="start-import" class="primary" type="submit">開始匯入</button><button id="close-import" type="button">關閉</button></div>
-    </form>
-  </dialog>
-  <dialog id="new-tag-dialog" class="reader-dialog" aria-labelledby="new-tag-heading"><h2 id="new-tag-heading">建立空 tag</h2><form id="create-form"><div class="create-row"><label for="collection-name">tag 名稱</label><input id="collection-name" maxlength="36" autocomplete="off" required><button class="primary" type="submit">建立並開啟</button><button id="cancel-tag" type="button">取消</button></div><p id="name-error" role="alert"></p></form></dialog>
-  <dialog id="asset-page" class="reader-overlay" aria-labelledby="reader-title">
-    <div class="reader-sheet">
-      <div class="reader-controls"><button id="close-asset" type="button" aria-label="關閉資產" title="關閉資產">×</button></div>
-      <p id="reader-context"></p><h1 id="reader-title" tabindex="-1"></h1>
-      <section class="reader-tag-editor" aria-label="資產 tag">
-        <div class="chips" id="reader-tags"></div>
-        <div class="chips" id="reader-quick-tags" aria-label="快速加入 tag"></div>
-        <details id="reader-tag-picker">
-          <summary>更多 tag</summary>
-          <div class="reader-tag-options">
-            <label class="sr-only" for="reader-tag-query">搜尋既有 tag</label>
-            <input id="reader-tag-query" type="search" placeholder="搜尋 tag" autocomplete="off">
-            <div id="reader-tag-choices" class="chips"></div>
-          </div>
-        </details>
-        <p id="reader-tag-status" class="hint" role="status"></p>
-      </section>
-      <section id="reader-sources" aria-label="資產版本" hidden>
-        <div id="reader-opinions"></div><div id="reader-source-actions" class="source-actions"></div>
-      </section>
-      <section id="reader-preview" class="reader-preview" aria-labelledby="reader-preview-title"><h2 id="reader-preview-title">檔案預覽（1）</h2><div id="reader-materials" class="source-actions"></div><div id="material-result" class="material-result"></div></section>
-      <p id="reader-issues" class="hint" role="status"></p><article id="reader-body" class="article"></article>
-    </div>
-  </dialog>
+  <input type="file" id="file-input" multiple hidden><input type="file" id="folder-input" webkitdirectory multiple hidden>
   <script type="module" src="./app.mjs"></script>
 </body>
 </html>

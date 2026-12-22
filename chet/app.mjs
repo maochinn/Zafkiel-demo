@@ -1,530 +1,2621 @@
-import {importManifest} from './import.mjs';
-import {createDemoBackend, isDemoMode} from './demo-backend.mjs';
-
+// UI structure owned by merged Chet demo HTML. This file only wires real USD.
+// Invariants: path lives only on the asset; removing a vault drops membership /
+// remembered shortcut only. tag ≡ vault. Stage = union of opened source libraries.
 const $ = id => document.getElementById(id);
-const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const sortTitle = new Intl.Collator('zh-Hant');
-const ALL = '#/home';
-const PAGE = 100;
-const QUICK_TAGS = 3;
-const RECENT_LIMIT = 20;
-const demoMode = isDemoMode();
-const demoBackend = demoMode ? createDemoBackend() : null;
-let token, snapshot, pendingNote, busy = false, directory = false, manager = false;
-let draftKey, draftTags, draftStored = true, savingMembership = false, routeVersion = 0;
-let initialRead;
-let importing=false;
-let recentTags = [], recentKey;
-let filters = new Set(), selectedTag = '', amount = PAGE, pickAmount = PAGE;
-let tags = new Map(), assets = new Map();
-const name = id => tags.get(id)?.name ?? (id === 'work' ? '工作庫' : '來源');
-const available = id => !!tags.get(id)?.available;
-const title = asset => asset.title || (!asset.incomplete&&asset.opinions.length ? '（空標題）' : '來源無法讀取');
-const includes = (asset,id) => asset.tags.includes(id);
-const sorted = rows => rows.sort((a,b) => ($('sort').value === 'desc' ? -1 : 1) *
-  sortTitle.compare(a.title,b.title) || a.id.localeCompare(b.id));
-const status = message => { $('membership-status').textContent = message; };
-const searchTerm = value => value.trim().toLocaleLowerCase();
-const matchesQuery = (asset, query) => !query ||
-  [title(asset),asset.body,...asset.tags.map(name)].join(' ').toLocaleLowerCase().includes(query);
-const chip = (id,action='open-tag',suffix='') =>
-  `<button type="button" class="tag-chip" data-action="${action}" data-id="${id}">${esc(name(id))}${suffix}</button>`;
+const historyKey = 'zafkiel.chet.prototype.paths.v2';
+const maxSources = 12;
+const imageExtRe = /\.(svg|png|jpe?g|webp|gif|avif)$/i;
+const selected = new Set();
+// The one record per vault (name, members, flags) that every visible vault count reads. Only
+// backend answers write it, so the latest answer is what the sidebar, picker and summary show.
+const vaultInfo = new Map();
+let token, samples, syntheticMode = false, prototypeMode = true, busy = false, stage = null, collection = null, sourceView = null, vaultView = null;
+let requestId = 0, pendingRoute = false, pendingFocus = false, savedSyntheticRoot = '';
+let paths = [], discoveredVaults = [], knownSources = [], recent = [], removedPaths = [], destination = '';
+let prefetchedCollection = null;
+// Set only by a backend that models Lightboxes (the demo today), from its latest answer:
+// {recent: [{path, name, tags, cards}], current: the open Lightbox or null}. Null (the prototype
+// server) keeps the opened-vault shell; the Lightbox shell is the "Lightbox mode" section below.
+let lightbox = null;
 
-function rememberTags(ids) {
-  if(!ids.length)return;
-  recentTags=[...new Set([...ids,...recentTags])].slice(0,RECENT_LIMIT);
-  try {localStorage.setItem(recentKey,JSON.stringify(recentTags));} catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem(historyKey) || '{}');
+  if (Array.isArray(saved.paths)) paths = saved.paths.filter(p => typeof p === 'string').slice(0, maxSources);
+  if (Array.isArray(saved.sources)) knownSources = saved.sources.filter(p => typeof p === 'string').slice(0, maxSources);
+  if (Array.isArray(saved.recent)) recent = saved.recent.filter(p => typeof p === 'string').slice(0, maxSources);
+  if (Array.isArray(saved.removed)) removedPaths = saved.removed.filter(p => typeof p === 'string').slice(0, 64);
+  if (Array.isArray(saved.discovered)) {
+    discoveredVaults = saved.discovered.filter(p => typeof p === 'string').slice(0, 64);
+  }
+  paths = paths.filter(p => !removedPaths.some(r => samePath(r, p)));
+  discoveredVaults = discoveredVaults.filter(p => !removedPaths.some(r => samePath(r, p)));
+  if (typeof saved.destination === 'string') destination = saved.destination;
+  if (typeof saved.syntheticRoot === 'string') savedSyntheticRoot = saved.syntheticRoot;
+} catch { /* Remembered paths are optional; USD remains authoritative. */ }
+
+function remember() {
+  try {
+    const payload = {
+      paths,
+      sources: knownSources,
+      recent,
+      discovered: discoveredVaults,
+      destination: $('destination').value.trim() || destination,
+    };
+    if (removedPaths.length) payload.removed = removedPaths;
+    if (syntheticMode && samples?.root) payload.syntheticRoot = samples.root;
+    localStorage.setItem(historyKey, JSON.stringify(payload));
+  } catch { /* ignore quota */ }
 }
 
-async function request(operation,data) {
-  if (demoBackend) return demoBackend.call(operation, data);
-  let response, result;
-  try {
-    response = await fetch('/api/chet/'+operation, data === undefined ? undefined : {
-      method:'POST', headers:{'Content-Type':'application/json','X-Zafkiel-Token':token},
-      body:JSON.stringify(data)
-    });
-    result = await response.json();
-  } catch {
-    throw Object.assign(new Error('無法取得服務回覆，請重新整理頁面確認。'), {phase:'unknown'});
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function folderName(folder) {
+  return folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+}
+
+function pathKey(value) {
+  return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLocaleLowerCase();
+}
+
+function samePath(a, b) {
+  return pathKey(a) === pathKey(b);
+}
+
+function vaultFolderFromFile(file) {
+  const normalized = String(file || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = normalized.split('/');
+  if (parts.length && ['library.usda', 'vault.usda'].includes(parts.at(-1).toLocaleLowerCase())) parts.pop();
+  if (parts.length && parts.at(-1).toLocaleLowerCase() === '.zafkiel') parts.pop();
+  return parts.join('/');
+}
+
+function vaultNameFromFile(file) {
+  const parts = String(file || '').split(/[\\/]/).filter(Boolean);
+  if (parts.length && ['library.usda', 'vault.usda'].includes(parts.at(-1).toLocaleLowerCase())) parts.pop();
+  if (parts.length && parts.at(-1).toLocaleLowerCase() === '.zafkiel') parts.pop();
+  return parts.at(-1) || '';
+}
+
+function nameKey(value) {
+  return value.trim().toLocaleLowerCase();
+}
+
+// answer: {name, members (a count), memberIds, trash, storeMissing}; absent fields keep the last answer's.
+// Member ids win over a bare count. A count that disagrees with the kept ids drops them as unknown.
+function noteVault(folder, answer) {
+  if (!folder) return;
+  const prev = vaultInfo.get(pathKey(folder)) || {};
+  const ids = Array.isArray(answer.memberIds) ? new Set(answer.memberIds) : null;
+  const members = ids ? ids.size : typeof answer.members === 'number' ? answer.members : prev.members ?? null;
+  vaultInfo.set(pathKey(folder), {
+    name: answer.name || prev.name || folderName(folder),
+    members,
+    memberIds: ids || (prev.memberIds?.size === members ? prev.memberIds : null),
+    trash: answer.trash !== undefined ? Boolean(answer.trash) : Boolean(prev.trash),
+    storeMissing: answer.storeMissing !== undefined ? Boolean(answer.storeMissing) : Boolean(prev.storeMissing),
+  });
+}
+
+function availableVaults() {
+  const seen = [];
+  const sampleSources = (samples?.sources || []).filter(p => !removedPaths.some(r => samePath(r, p)));
+  const bootSources = discoveredVaults.filter(p => !removedPaths.some(r => samePath(r, p)));
+  for (const path of [...sampleSources, ...bootSources, ...knownSources, ...recent, ...paths]) {
+    if (path && !seen.some(p => samePath(p, path))) seen.push(path);
   }
-  if (!response.ok) throw Object.assign(new Error(result.error),result);
+  return seen.map(path => {
+    const info = vaultInfo.get(pathKey(path));
+    return {
+      path,
+      name: info?.name || folderName(path),
+      members: info?.members ?? null,
+      trash: info?.trash ?? false,
+      storeMissing: info?.storeMissing ?? false,
+    };
+  });
+}
+
+function findVaultByName(name) {
+  const key = nameKey(name);
+  if (!key) return null;
+  return availableVaults().find(v => nameKey(v.name) === key) || null;
+}
+
+function knownVaultNames() {
+  const names = new Set((stage?.sources || []).map(s => s.name));
+  for (const vault of availableVaults()) names.add(vault.name);
+  return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+}
+
+function membershipNames(asset) {
+  const names = [];
+  const seen = new Set();
+  const add = value => {
+    if (!value) return;
+    const key = nameKey(value);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    names.push(value);
+  };
+  const vaults = availableVaults();
+  const recentKeys = new Set(recent.map(pathKey));
+  const nonRecentVaults = vaults.filter(v => !recentKeys.has(pathKey(v.path)));
+  const recentVaults = vaults.filter(v => recentKeys.has(pathKey(v.path)));
+
+  for (const vault of nonRecentVaults) {
+    if (vaultInfo.get(pathKey(vault.path))?.memberIds?.has(asset.id)) {
+      add(vault.name);
+      continue;
+    }
+    if ((asset.sources || []).some(origin => samePath(vaultFolderFromFile(origin), vault.path))) {
+      add(vault.name);
+    }
+  }
+  for (const origin of asset.sources || []) {
+    const originFolder = vaultFolderFromFile(origin);
+    if (removedPaths.some(p => samePath(p, originFolder))) continue;
+    if (recentVaults.some(v => samePath(v.path, originFolder))) continue;
+    const known = vaults.find(v => samePath(v.path, originFolder));
+    if (known) {
+      add(known.name);
+      continue;
+    }
+    const matched = (stage?.sources || []).find(
+      source => samePath(origin, source.file) || samePath(origin, source.path),
+    );
+    add(matched?.name || vaultInfo.get(pathKey(originFolder))?.name || vaultNameFromFile(origin));
+  }
+  for (const vault of recentVaults) {
+    if (vaultInfo.get(pathKey(vault.path))?.memberIds?.has(asset.id)) {
+      add(vault.name);
+      continue;
+    }
+    if ((asset.sources || []).some(origin => samePath(vaultFolderFromFile(origin), vault.path))) {
+      add(vault.name);
+    }
+  }
+  if (collection && (collection.assets || []).some(a => a.id === asset.id)) {
+    add(collection.name);
+  }
+  if (vaultView && (vaultView.assets || []).some(a => a.id === asset.id)) {
+    add(vaultView.name);
+  }
+  return names;
+}
+
+async function post(action, data) {
+  const response = await fetch('/api/chet/' + action, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Zafkiel-Token': token},
+    body: JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(Error(result.error || '操作未完成'), {code: result.code});
+  // A Lightbox backend sends the open Lightbox with every answer; keeping it here means no handler can drop it.
+  noteLightbox(result);
   return result;
 }
-async function read(paint=true) {
-  const result = await request('snapshot',{});
-  snapshot = result;
-  tags = new Map(result.tags.map(item=>[item.id,item]));
-  assets = new Map(result.assets.map(item=>[item.id,item]));
-  filters = new Set([...filters].filter(id=>tags.has(id)));
-  if(paint)render();
-}
-async function run(action, onError) {
-  if(busy)return;
-  busy=true;
-  try {await action();}
-  catch(error){(onError|| (error=>status(error.message)))(error);}
-  finally {busy=false;}
-}
-const mutate = (op,data) => request(op,{...data,revision:snapshot.revision});
 
-$('open-import').onclick=()=>{
-  if(!snapshot||busy)return;
-  $('import-form').reset();
-  $('import-tag-option').hidden=!filters.size;
-  $('import-apply-tags').checked=!!filters.size;
-  $('import-status').textContent='';
-  $('import-dialog').showModal();
-};
-$('import-dialog').addEventListener('cancel',event=>{if(importing)event.preventDefault();});
-$('close-import').onclick=()=>$('import-dialog').close();
-$('import-form').onsubmit=event=>{
-  event.preventDefault();
-  const file=$('import-file').files[0];
-  if(!file||busy)return;
-  void run(async()=>{
-    importing=true;
-    const controls=['import-file','import-apply-tags','start-import','close-import'].map($);
-    for(const control of controls)control.disabled=true;
-    $('import-status').textContent='正在讀取檔案…';
-    const applied=$('import-apply-tags').checked?[...filters].map(name).sort():[];
-    try {
-      const result=await importManifest(file,{applied,revision:snapshot.revision,
-        send:payload=>request('import',payload),progress:({created,replayed})=>{
-          $('import-status').textContent=`正在匯入… 已新增 ${created} 筆，略過已匯入的 ${replayed} 筆。`;
-        }});
-      $('import-status').textContent=`匯入完成。新增 ${result.created} 筆，略過已匯入的 ${result.replayed} 筆。`+
-        (result.issues?` ${result.issues} 個素材描述有問題，已保留原值。`:'');
-    } catch(error) {
-      $('import-status').textContent=error.message;
-    } finally {
-      try {await read();} catch(error) {$('import-status').textContent+=' 清單尚未更新：'+error.message;}
-      importing=false;
-      for(const control of controls)control.disabled=false;
-    }
-  });
-};
+// The Stage answer is also the newest word on each opened vault.
+async function readStage(sources) {
+  const result = await post('stage', {sources});
+  for (const s of result.sources || []) noteVault(s.path, s);
+  return result;
+}
 
-function route() {
-  const [pathname,query]=location.hash.slice(1).split('?');
-  const params=new URLSearchParams(query);
-  return {home:pathname==='/home'||pathname==='/tags',directory:pathname==='/tags',
-    filters:params.getAll('tag'),query:params.get('q')||'',id:params.get('asset'),source:params.get('source')};
+function setBusy(value) {
+  busy = value;
+  for (const input of document.querySelectorAll('input,textarea,button')) input.disabled = value;
+  updateControls();
 }
-function navigate(changes, {replace=false,reader=false}={}) {
-  const next={...route(),home:true,...changes};
-  const params=new URLSearchParams();
-  for(const id of next.filters)params.append('tag',id);
-  if(next.query)params.set('q',next.query);
-  if(next.id)params.set('asset',next.id);
-  if(next.id&&next.source)params.set('source',next.source);
-  const hash=(next.directory?'#/tags':ALL)+(params.size?'?'+params:'');
-  if(hash===location.hash)return;
-  history[replace?'replaceState':'pushState']({chetReader:reader},'',hash);
-  void changeRoute();
+
+function updateOpenButton() {
+  const checked = [...$('vault-picker').querySelectorAll('input:checked')].length;
+  $('open-submit').disabled = busy || !token || checked === 0 || checked > maxSources;
 }
-async function changeRoute() {
-  const version=++routeVersion;
-  const {home,directory:nextDirectory,filters:nextFilters,query,id,source}=route();
-  const page=$('asset-page');
-  if(!home||!id){
-    if(page.open)page.close();
+
+function updateControls() {
+  updateOpenButton();
+  $('existing-submit').disabled = busy || !token || !$('existing-path').value.trim();
+  $('clear-selection').disabled = busy || selected.size === 0;
+  $('selection-count').textContent = `已選 ${selected.size} 筆`;
+  const name = $('vault-input').value.trim();
+  const parent = $('destination').value.trim() || destination;
+  const existingTarget = findVaultByName(name);
+  const canSubmit = !busy && !!stage && collection === null && sourceView === null && vaultView === null
+    && selected.size > 0 && !!name && (Boolean(existingTarget) || Boolean(parent));
+  $('add-vault').disabled = !canSubmit;
+  $('destination-preview').textContent = !existingTarget && name && parent && !$('destination-wrap').hidden
+    ? `將建立：${parent.replace(/[\\/]$/, '')}/${name}`
+    : '';
+  $('vault-error').textContent = stage && !collection && !sourceView && !vaultView && selected.size === 0 && name
+    ? '先勾選要加入庫的資產。'
+    : '';
+  $('vault-input').setAttribute('aria-invalid', String(Boolean($('vault-error').textContent)));
+  $('new-lightbox-submit').disabled = busy || !token || !$('new-lightbox-name').value.trim();
+  $('reset').hidden = !syntheticMode;
+  $('reset').disabled = busy || !syntheticMode || !token;
+  for (const checkbox of document.querySelectorAll('.asset-select')) {
+    checkbox.disabled = busy || checkbox.dataset.unavailable === 'true';
   }
-  $('launcher').hidden=home;
-  $('workspace-shell').hidden=!home;
-  if(!home)return;
-  const changedView=directory!==nextDirectory||[...filters].join()!==nextFilters.join()||$('search').value!==query;
-  if(changedView){amount=PAGE;manager=false;}
-  directory=nextDirectory;
-  filters=new Set(nextFilters.filter(tag=>!snapshot||tags.has(tag)));
-  $('search').value=query;
-  try {
-    if(!snapshot){
-      $('read-status').textContent='正在載入資產庫…';
-      initialRead??=read(false).finally(()=>{initialRead=undefined;});
-      await initialRead;
-    }
-    if(version!==routeVersion)return;
-    render();
-    if(id){
-      const field=$(page.open?'reader-issues':'read-status');
-      const previous=field.textContent;
-      field.textContent='正在讀取資產…';
-      await openAsset(id,source,version);
-      if(version===routeVersion&&field===$('read-status'))field.textContent=previous;
-    }
-  } catch(error) {
-    if(version!==routeVersion)return;
-    if(page.open)$('reader-issues').textContent=error.message;
-    else $('read-status').textContent=error.message;
-  }
-}
-function filterTag(id, single=false) {
-  const next=new Set(single?[]:filters);
-  if(next.has(id))next.delete(id);
-  else if(available(id))next.add(id);
-  navigate({directory:false,filters:[...next],query:single?'':$('search').value,id:null},
-    {replace:$('asset-page').open});
-}
-function chooseMember(asset,tag) {
-  const member=includes(asset,tag), blocked=!available(tag);
-  return `<div class="member-row"><span>${esc(member ? name(tag) : title(asset))}</span><button data-action="membership" type="button" data-tag="${tag}" data-id="${asset.id}" ${blocked?'disabled':''}>${member?'移出':'加入'}</button></div>`;
-}
-function renderManager() {
-  $('tag-manager').hidden=!manager;
-  $('add-to-tag').setAttribute('aria-expanded',String(manager));
-  if(!manager)return;
-  $('manage-tag').innerHTML='<option value="" disabled>請選擇一個目標 tag</option>'+[...filters].map(id=>
-    `<option value="${id}" ${available(id)?'':'disabled'}>${esc(name(id))}</option>`).join('');
-  $('manage-tag').value=selectedTag;
-  const query=searchTerm($('candidate-query').value);
-  const matches=selectedTag ? sorted([...assets.values()].filter(item=>!includes(item,selectedTag) &&
-    matchesQuery(item,query))) : [];
-  $('manager-rows').innerHTML=selectedTag ?
-    matches.slice(0,pickAmount).map(item=>chooseMember(item,selectedTag)).join('')||
-      '<p class="hint">沒有符合的既有資產。</p>' : '<p class="hint">請先選擇目標 tag。</p>';
-  $('more-candidates').hidden=matches.length<=pickAmount;
-}
-function renderCard(asset) {
-  return `<article class="asset-card" data-asset-id="${asset.id}"><div class="card-content">
-    <h2><button class="asset-open" type="button" data-action="asset" data-id="${asset.id}">${esc(title(asset))}</button></h2>
-    <p class="card-caption">${esc(asset.body)}</p>${asset.incomplete?'<p class="asset-issue">來源內容不完整</p>':''}
-    <div class="chips">${asset.tags.map(id=>chip(id)).join('')}</div></div></article>`;
-}
-function sidebarTag(tag,count) {
-  const label=!tag.available?'讀取失敗':count!==tag.count?`${count} / ${tag.count} 筆`:`${count} 筆`;
-  return `<button type="button" class="tag-filter" data-action="filter" data-id="${tag.id}" aria-pressed="${filters.has(tag.id)}"><span>${esc(tag.name)}</span><span class="tag-count" ${tag.available&&count!==tag.count?'title="符合條件／全庫"':''}>${label}</span></button>`;
-}
-function render() {
-  if(!snapshot)return;
-  const focused=document.activeElement?.dataset;
-  const focusKey=focused?.action&&[focused.action,focused.id,focused.tag];
-  $('workspace-page').hidden=directory;
-  $('tag-directory').hidden=!directory;
-  const missing=[...tags.values()].filter(tag=>!tag.available);
-  $('read-status').textContent=missing.length ? missing.map(t=>t.name).join('、')+
-    ' 暫時無法讀取。可讀結果可能不完整。' : '';
-  const paused=[...filters].some(id=>!available(id));
-  const query=searchTerm($('search').value);
-  const active=[...filters];
-  const matches=paused?[]:sorted([...assets.values()].filter(asset=>active.every(id=>includes(asset,id)) &&
-    matchesQuery(asset,query)));
-  const counts=new Map();
-  for(const asset of matches)for(const id of asset.tags)counts.set(id,(counts.get(id)||0)+1);
-  const tagList=[...tags.values()];
-  $('source-links').innerHTML=tagList
-    .filter(tag=>counts.has(tag.id)||filters.has(tag.id)||(tag.available&&tag.count===0))
-    .sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0)||sortTitle.compare(a.name,b.name))
-    .map(tag=>sidebarTag(tag,counts.get(tag.id)||0)).join('');
-  $('active-tags').innerHTML=[...filters].map(id=>chip(id,'filter',available(id)?' ×':'（讀取失敗） ×')).join('');
-  $('view-title').textContent=[...filters].map(name).join(' ＋ ')||'首頁';
-  $('asset-count').textContent=paused?'篩選已暫停':`${matches.length} 筆資產`;
-  $('empty-state').hidden=!!matches.length;
-  $('empty-results').textContent=paused?'所選 tag 暫時無法讀取。':filters.size||query?'沒有資產符合目前條件。':'工作庫目前沒有資產。';
-  $('reset-view').hidden=!filters.size&&!query;
-  $('more-assets').hidden=matches.length<=amount;
-  $('add-to-tag').hidden=![...filters].some(available);
-  $('assets').innerHTML=directory?'':matches.slice(0,amount).map(renderCard).join('');
-  if(directory)$('directory-tags').innerHTML=tagList.map(tag=>
-    `<button type="button" class="tag-chip" data-action="open-tag" data-id="${tag.id}" ${tag.available?'':'disabled'}>${esc(tag.name)} <span>${tag.count??'讀取失敗'}</span></button>`).join('');
-  renderManager();
-  renderDraftTags();
-  renderMembershipBusy();
-  if(focusKey)[...document.querySelectorAll('[data-action]')].find(el=>
-    [el.dataset.action,el.dataset.id,el.dataset.tag].every((item,i)=>item===focusKey[i]))?.focus({preventScroll:true});
+  updateComposerUi();
 }
 
-function renderTagChoices(asset) {
-  const ranks=new Map(recentTags.map((id,index)=>[id,index]));
-  const choices=[...tags.values()].filter(tag=>tag.available&&!includes(asset,tag.id)).sort((a,b)=>
-    (ranks.get(a.id)??RECENT_LIMIT)-(ranks.get(b.id)??RECENT_LIMIT)||b.count-a.count||sortTitle.compare(a.name,b.name));
-  const button=tag=>`<button type="button" class="tag-choice" data-action="membership" data-id="${asset.id}" data-tag="${tag.id}" aria-label="加入 ${esc(tag.name)}"><span aria-hidden="true">＋</span> ${esc(tag.name)}</button>`;
-  $('reader-quick-tags').innerHTML=asset.incomplete?'':choices.slice(0,QUICK_TAGS).map(button).join('');
-  const picker=$('reader-tag-picker');
-  picker.hidden=!!asset.incomplete||choices.length<=QUICK_TAGS;
-  if(picker.hidden){picker.open=false;$('reader-tag-query').value='';}
-  const query=$('reader-tag-query').value.trim().toLocaleLowerCase();
-  const more=query?choices.filter(tag=>tag.name.toLocaleLowerCase().includes(query)):choices.slice(QUICK_TAGS);
-  $('reader-tag-choices').innerHTML=more.map(button).join('')||'<p class="hint">沒有符合的 tag。</p>';
-}
-
-function renderReaderTags(asset) {
-  $('reader-tags').innerHTML=asset.tags.map(id=>{
-    const reason=!available(id)?'此 tag 暫時無法使用':!asset.local&&asset.tags.length===1?'來源資產至少需要一個 tag':'';
-    return `<span class="editable-tag" ${reason?`title="${reason}"`:''}>${chip(id)}<button type="button" class="tag-remove" data-action="membership" data-id="${asset.id}" data-tag="${id}" aria-label="移除 ${esc(name(id))}" ${reason?'disabled':''}>×</button></span>`;
-  }).join('');
-  renderTagChoices(asset);
-}
-
-function renderReaderSources(asset, source) {
-  const opinions=asset.opinions.filter(item=>item.tag!=='work');
-  $('reader-sources').hidden=!source&&asset.opinions.length<2;
-  $('reader-opinions').innerHTML=new Set(asset.opinions.map(item=>item.value)).size>1
-    ? asset.opinions.map(item=>`<p><strong>${esc(name(item.tag))}</strong> ${esc(item.value||'（空標題）')}</p>`).join('') : '';
-  $('reader-source-actions').innerHTML=(source
-    ? `<button type="button" data-action="asset" data-id="${asset.id}">查看合成版本</button>` : '')+
-    opinions.filter(item=>item.tag!==source).map(item=>
-      `<button type="button" data-action="asset" data-id="${asset.id}" data-tag="${item.tag}">來源版本 · ${esc(name(item.tag))}</button>`).join('');
-}
-
-async function openAsset(id, source, version) {
-  const result=await request('asset',{id,source:source||undefined});
-  if(version!==routeVersion)return;
-  const {asset,revision,issues}=result;
-  const statusEl=$('reader-issues');
-  $('reader-context').textContent=source?'來源版本 · '+name(source):'合成版本';
-  $('reader-title').textContent=title(asset);
-  $('reader-body').textContent=asset.body;
-  $('asset-page').dataset.assetId=id;
-  $('reader-tag-picker').open=false;
-  $('reader-tag-query').value='';
-  $('reader-tag-status').textContent='';
-  renderReaderTags({...asset,incomplete:assets.get(id)?.incomplete});
-  renderMembershipBusy();
-  renderReaderSources(asset,source);
-  $('reader-preview').hidden=!asset.materials.length;
-  $('reader-preview-title').textContent='檔案預覽（'+asset.materials.length+'）';
-  $('reader-materials').replaceChildren();
-  statusEl.textContent=issues.length?'讀取不完整：'+[...new Set(issues.map(i=>i.code))].join('、'):'';
-  for(const material of asset.materials.slice(0,100)){
-    const b=document.createElement('button');
-    b.type='button';b.className='material-button';
-    const filename=material.displayName || material.locator?.split(/[\\/]/).pop() || '來源無法定位';
-    const extension=filename.match(/\.([a-z0-9]{1,6})$/i)?.[1];
-    const badge=document.createElement('span');
-    badge.className='reader-file-type';badge.textContent=extension?.toUpperCase() || '檔案';
-    badge.setAttribute('aria-hidden','true');
-    const label=document.createElement('span');label.textContent=filename;
-    b.append(badge,label);
-    b.disabled=!material.locator || !!issues.length;
-    b.onclick=()=>void run(async()=>{
-      const ticket=await request('media',{assetId:id,source,revision,materialPath:material.path});
-      const link=document.createElement('a');
-      link.href=ticket.url;link.target='_blank';link.rel='noopener';link.textContent='開啟／下載 '+ticket.name;
-      const preview=$('material-result');preview.replaceChildren(link);
-      const kind=ticket.mime.startsWith('image/')?'img':ticket.mime.startsWith('video/')?'video':
-        ticket.mime.startsWith('audio/')?'audio':null;
-      if(kind){const node=document.createElement(kind);node.className='material-preview';node.src=ticket.url;
-        if(kind==='img')node.alt=ticket.name;else {node.controls=true;node.preload='metadata';}
-        preview.prepend(node);}
-    },e=>{statusEl.textContent=e.message;});
-    $('reader-materials').append(b);
-  }
-  if(asset.materials.length>100)statusEl.textContent+=' 此 prototype 顯示前 100 份素材。';
-  $('material-result').replaceChildren();
-  if(!$('asset-page').open)$('asset-page').showModal();
-  $('reader-title').focus();
-}
-
-function closeReader() {
-  if(history.state?.chetReader)history.back();
-  else navigate({id:null,source:null},{replace:true});
-}
-function renderMembershipBusy() {
-  for(const button of document.querySelectorAll('button[data-action=membership]')){
-    if(savingMembership&&!button.disabled){button.disabled=true;button.dataset.saving='';}
-    else if(!savingMembership&&'saving' in button.dataset){button.disabled=false;delete button.dataset.saving;}
-  }
-}
-$('asset-page').addEventListener('cancel',event=>{event.preventDefault();closeReader();});
-$('asset-page').addEventListener('close',()=>{
-  if($('workspace-shell').hidden||directory)return;
-  const button=$('assets').querySelector(`.asset-open[data-id="${$('asset-page').dataset.assetId}"]`);
-  (button||$('view-title')).focus({preventScroll:true});
-});
-document.addEventListener('click',event=>{
-  const button=event.target.closest('button[data-action]');
-  if(!button){
-    const card=event.target.closest('.asset-card');
-    if(card&&!event.target.closest('button,a,input,label,details')&&!String(getSelection()))card.querySelector('.asset-open').click();
-    if(event.target===$('asset-page'))closeReader();
+function renderPicker(checkedOverride = null) {
+  if (lightbox) return renderLightboxPicker();
+  const vaults = availableVaults().slice().sort((a, b) => (Number(Boolean(a.trash)) - Number(Boolean(b.trash))) || a.name.localeCompare(b.name, 'zh-Hant'));
+  if (!vaults.length) {
+    const empty = el('p', 'hint', prototypeMode
+      ? '尚無已加入的來源庫。請用下方「以路徑加入來源庫或開啟已保存庫」，或啟動 --synthetic。'
+      : '尚無已加入的資產庫。請用下方「以路徑加入來源庫或開啟已保存庫」輸入資產庫資料夾路徑。');
+    $('vault-picker').replaceChildren(empty);
+    updateOpenButton();
     return;
   }
-  const {action,id,tag}=button.dataset;
-  if(action==='filter')filterTag(id);
-  if(action==='open-tag')filterTag(id,true);
-  if(action==='asset'){
-    const current=route();
-    navigate({id,source:tag},{replace:!!current.id,reader:current.id?!!history.state?.chetReader:true});
+  const checkedList = checkedOverride ? [...checkedOverride] : paths;
+  $('vault-picker').replaceChildren(...vaults.map(vault => {
+    const label = el('label', 'vault-choice');
+    if (vault.trash) label.dataset.trash = 'true';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = 'vault';
+    input.value = vault.path;
+    input.checked = checkedList.some(p => samePath(p, vault.path));
+    const body = el('span');
+    const roleText = vault.trash
+      ? (vault.members != null ? `成員 ${vault.members} 筆 · 垃圾桶（中性 tag）` : '垃圾桶（中性 tag）')
+      : vault.storeMissing
+        ? (vault.members != null ? `成員 ${vault.members} 筆 · 找不到資產倉` : '找不到資產倉')
+        : (vault.members != null ? `成員 ${vault.members} 筆 · 平等資產庫（tag）` : '平等資產庫（tag）');
+    body.append(
+      el('strong', '', vault.name),
+      el('small', '', roleText),
+      el('small', 'vault-size', '路徑在資產上，不在庫上'),
+    );
+    label.append(input, body);
+    return label;
+  }));
+  updateOpenButton();
+}
+
+function registerSource(folder) {
+  removedPaths = removedPaths.filter(p => !samePath(p, folder));
+  const existingInputs = [...$('vault-picker').querySelectorAll('input[type=checkbox]')];
+  const checked = new Set(
+    existingInputs.length
+      ? existingInputs.filter(i => i.checked).map(i => i.value)
+      : paths,
+  );
+  if (!knownSources.some(p => samePath(p, folder))) {
+    knownSources = [...knownSources, folder].slice(-maxSources);
   }
-  if(action==='membership'&&!busy)void run(async()=>{
-    const inReader=$('asset-page').open;
-    const include=!includes(assets.get(id),tag);
-    const label=title(assets.get(id));
-    const field=$(inReader?'reader-tag-status':'manager-status');
-    savingMembership=true;renderMembershipBusy();
-    field.textContent='正在儲存「'+label+'」的 tag…';
-    try {
-      await mutate('membership',{id,tag,include});
-      if(include)rememberTags([tag]);
-      await read();
-      field.textContent=include?'已將「'+label+'」加入 '+name(tag)+'。':'已從「'+label+'」移除 '+name(tag)+'。';
-      if(inReader&&route().id===id&&assets.has(id)){
-        renderReaderTags(assets.get(id));
-      }else if(!inReader&&manager){
-        ($('manager-rows').querySelector('button')||$('candidate-query')).focus();
-      }
-    } catch(error) {
-      field.textContent=error.message;
-    } finally {
-      savingMembership=false;renderMembershipBusy();
-    }
-    if(inReader&&route().id===id&&$('asset-page').open){
-      const edited=$('reader-tags').querySelector(`button[data-tag="${tag}"]:enabled`)||
-        $('reader-quick-tags').querySelector(`button[data-tag="${tag}"]`);
-      (edited||($('reader-tag-picker').open?$('reader-tag-query'):$('reader-title'))).focus();
-    }
+  const canonical = availableVaults().find(v => samePath(v.path, folder))?.path || folder;
+  if (![...checked].some(p => samePath(p, canonical)) && checked.size < maxSources) {
+    checked.add(canonical);
+  }
+  remember();
+  renderPicker(checked);
+  renderNav();
+  updateControls();
+}
+
+function activeOpenedPaths() {
+  if (stage?.sources) return stage.sources.map(s => s.path);
+  return paths.filter(p => p && !removedPaths.some(r => samePath(r, p)));
+}
+
+function openedVaultNames() {
+  if (stage?.sources) return new Set(stage.sources.map(s => nameKey(s.name)));
+  const vaults = availableVaults();
+  const names = new Set();
+  for (const folder of activeOpenedPaths()) {
+    const vault = vaults.find(v => samePath(v.path, folder));
+    names.add(nameKey(vault?.name || folderName(folder)));
+  }
+  return names;
+}
+
+function renderNav() {
+  if (lightbox) return renderLightboxNav();
+  const items = [];
+  const seenPaths = new Set();
+  const stageSources = stage?.sources || [];
+  const openedPaths = activeOpenedPaths();
+  for (const [index, source] of stageSources.entries()) {
+    seenPaths.add(pathKey(source.path));
+    const isRecent = recent.some(p => samePath(p, source.path));
+    items.push({
+      name: source.name,
+      href: isRecent ? '#/library/' + encodeURIComponent(source.path) : `#/source/${index}`,
+      count: vaultInfo.get(pathKey(source.path))?.members ?? null,
+      active: Boolean(
+        (sourceView && samePath(sourceView.file, source.file))
+        || (collection && samePath(collection.path, source.path))
+        || (vaultView && samePath(vaultView.path, source.path))
+      ),
+      opened: true,
+      trash: Boolean(source.trash),
+    });
+  }
+  for (const vault of availableVaults()) {
+    if (seenPaths.has(pathKey(vault.path))) continue;
+    seenPaths.add(pathKey(vault.path));
+    const isRecent = recent.some(p => samePath(p, vault.path));
+    const opened = !stage && openedPaths.some(p => samePath(p, vault.path));
+    const pathIndex = opened ? paths.findIndex(p => samePath(p, vault.path)) : -1;
+    items.push({
+      name: vault.name,
+      href: isRecent
+        ? '#/library/' + encodeURIComponent(vault.path)
+        : pathIndex >= 0
+          ? `#/source/${pathIndex}`
+          : '#/vault/' + encodeURIComponent(vault.path),
+      count: vault.members,
+      active: Boolean(
+        (collection && samePath(collection.path, vault.path))
+        || (vaultView && samePath(vaultView.path, vault.path))
+      ),
+      opened,
+      trash: Boolean(vault.trash),
+    });
+  }
+  items.sort((a, b) => (Number(Boolean(a.trash)) - Number(Boolean(b.trash))) || a.name.localeCompare(b.name, 'zh-Hant'));
+  const links = items.map(item => {
+    const link = el('a', item.opened ? 'opened' : '', item.name);
+    link.href = item.href;
+    if (item.count != null) link.append(el('span', '', `${item.count} 筆`));
+    if (item.active) link.setAttribute('aria-current', 'page');
+    if (item.trash) link.dataset.trash = 'true';
+    if (item.opened) link.title = item.trash ? '垃圾桶 · 已開進 Stage' : '已開進 Stage';
+    else if (item.trash) link.title = '垃圾桶（中性資產庫）';
+    return link;
   });
+  $('vault-links').replaceChildren(...links);
+  $('vault-count').textContent = String(links.length);
+  $('opened-count').textContent = String(items.filter(item => item.opened).length);
+  $('add-vault-form').hidden = !$('entry-page').hidden;
+  $('vault-suggestions').replaceChildren(...knownVaultNames().map(name => {
+    const option = el('option');
+    option.value = name;
+    return option;
+  }));
+  $('home-link').removeAttribute('aria-current');
+  if (stage && !collection && !sourceView && !vaultView && location.hash === '#/home') {
+    $('home-link').setAttribute('aria-current', 'page');
+  }
+}
+
+function firstImageMaterial(asset) {
+  return asset.materials?.[asset.coverIndex] || (asset.materials || []).find(m => lightbox
+    ? m?.kind === 'image' && m.url : m?.locator && imageExtRe.test(m.locator)) || null;
+}
+
+function fallbackArt() {
+  return el('div', 'card-art card-art-fallback', '目前無法讀取這份素材');
+}
+
+function materialUrl(asset, material) {
+  if (lightbox) return material.url || '';
+  if (!token || typeof material.locator !== 'string' || !material.locator.trim()) return '';
+  return `/api/chet/material?asset=${encodeURIComponent(asset.id)}&path=${encodeURIComponent(material.locator)}&token=${encodeURIComponent(token)}`;
+}
+
+function cardArt(asset) {
+  const material = firstImageMaterial(asset);
+  if (!material || !token) return fallbackArt();
+  const img = el('img', 'card-art');
+  img.setAttribute('loading', 'lazy');
+  img.decoding = 'async';
+  img.alt = '';
+  // The demo backend hands a ready display URL; real servers stream the file through /material.
+  img.src = materialUrl(asset, material);
+  img.addEventListener('error', () => {
+    img.replaceWith(fallbackArt());
+  }, {once: true});
+  return img;
+}
+
+function scopedAssets() {
+  const items = collection?.assets || vaultView?.assets || (sourceView ? stage.assets.filter(a => a.sources.includes(sourceView.file)) : stage?.assets || []);
+  return items.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function selectedMemberIds() {
+  return scopedAssets().filter(a => selected.has(a.id)).map(a => a.id);
+}
+
+function renderCards() {
+  if (lightbox) return renderLightboxCards();
+  const query = $('search').value.trim().toLocaleLowerCase();
+  const all = scopedAssets();
+  const assets = all.filter(a => {
+    if (!query) return true;
+    const names = membershipNames(a);
+    if (!prototypeMode) return names.some(name => name.toLocaleLowerCase().includes(query));
+    return `${a.title} ${names.join(' ')}`.toLocaleLowerCase().includes(query);
+  });
+  $('asset-count').textContent = query
+    ? `顯示 ${assets.length} / ${all.length} 筆資產`
+    : `${all.length} 筆資產${!collection && !sourceView && !vaultView && stage ? ` · ${stage.sources.length} 個開啟庫` : ''}`;
+  $('empty-results').hidden = assets.length > 0;
+  $('assets').replaceChildren(...assets.map(asset => {
+    const card = el('article', `asset-card${selected.has(asset.id) ? ' selected' : ''}`);
+    card.dataset.assetId = asset.id;
+    if (asset.archived) card.dataset.archived = 'true';
+    card.append(cardArt(asset));
+    if (!collection && !sourceView && !vaultView) {
+      const input = el('input', 'asset-select');
+      input.type = 'checkbox';
+      input.checked = selected.has(asset.id);
+      input.dataset.unavailable = String(asset.issues.length > 0);
+      input.disabled = busy || asset.issues.length > 0;
+      input.setAttribute('aria-label', `選取 ${asset.title || asset.id}`);
+      input.onchange = () => {
+        input.checked ? selected.add(asset.id) : selected.delete(asset.id);
+        card.classList.toggle('selected', input.checked);
+        updateControls();
+      };
+      card.append(input);
+    }
+    const storeNotFound = asset.issues.some(i => i.code === 'STORE_NOT_FOUND');
+    const body = el('div', 'card-content');
+    const fallback = storeNotFound ? '找不到資產（資產倉失聯）' : asset.issues.length ? '來源無法讀取'
+      : plainBodyLine(asset.body || '').slice(0, 20) || '未命名';
+    body.append(el('h2', '', asset.title || fallback));
+    body.append(el('p', 'card-caption', asset.body || ''));
+    const chips = el('div', 'chips');
+    const memberships = membershipNames(asset);
+    for (const name of memberships) chips.append(el('span', 'chip', name));
+    body.append(chips);
+    const baseBadge = memberships.length > 1 ? `屬於 ${memberships.length} 個庫 · 原檔一份` : `屬於：${memberships[0] || '無'}`;
+    body.append(el(
+      'p',
+      `source-badge${memberships.length > 1 ? ' shared' : ''}`,
+      asset.archived ? `${baseBadge} · 已封存` : baseBadge,
+    ));
+    if (asset.issues.length) {
+      body.append(el('p', 'asset-issue', storeNotFound
+        ? '找不到資產倉（資產倉可能已搬移）；已保留成員名單，未刪除。'
+        : '來源失聯或組合不完整：' + [...new Set(asset.issues.map(i => i.code))].join('、')));
+    }
+    const details = el('details', 'asset-details');
+    details.append(el('summary', '', '資產身分與位置'));
+    const list = el('dl');
+    const openedSet = openedVaultNames();
+    const openedNames = memberships.filter(name => openedSet.has(nameKey(name))).join('、') || '無';
+    const rows = [
+      ['資產 ID', asset.id],
+      ['Prim path', asset.primPath],
+      ...(asset.materials.length
+        ? asset.materials.map(m => ['原檔位置（在資產上）', m.locator || '無法定位'])
+        : [['原檔位置（在資產上）', '無']]),
+      ['所屬資產庫', memberships.join('、') || '無'],
+      ['其中已開進 Stage', openedNames],
+      ...(asset.archived ? [['封存狀態', '已封存（.usdc）']] : []),
+      ...(asset.body ? [['完整說明', asset.body]] : []),
+    ];
+    for (const [name, value] of rows) list.append(el('dt', '', name), el('dd', '', value));
+    details.append(list);
+    body.append(details);
+    card.append(body);
+    card.tabIndex = 0;
+    const show = async event => {
+      if (busy || event.target.closest('input,button,details,a')) return;
+      if (!captureComposer) await initLightboxComposer();
+      openReader(asset.id,card);
+    };
+    card.addEventListener('click',show);
+    card.addEventListener('keydown',event=>{if(event.key==='Enter')void show(event);});
+    return card;
+  }));
+}
+
+function renderWorkspace(focus = false) {
+  const activeVault = collection || sourceView || vaultView;
+  $('entry-page').hidden = true;
+  $('workspace-page').hidden = false;
+  $('view-title').textContent = activeVault?.name || '首頁';
+  $('view-kind').textContent = activeVault ? '資產庫' : '多庫 STAGE · 總覽';
+  $('view-description').textContent = activeVault
+    ? activeVault.trash
+      ? `「${activeVault.name}」是中性資產庫（tag）。最後一個標籤移除時資產會自動進入這裡；原檔仍在資產倉。`
+      : `「${activeVault.name}」的成員名單。路徑在資產上；移除此庫只丟名單，不刪資產或原檔。`
+    : '已開啟資產庫的成員聯集。勾選資產，用左側加入新建或既有庫名。';
+  $('back-stage').hidden = !activeVault;
+  $('remove-vault').hidden = !activeVault || Boolean(activeVault.trash);
+  const registrations = (stage?.sources || []).reduce((sum, s) => sum + (vaultInfo.get(pathKey(s.path))?.members ?? 0), 0);
+  const activeCount = activeVault ? scopedAssets().length : stage.assets.length;
+  $('identity-summary').textContent = activeVault
+    ? `「${activeVault.name}」有 ${activeCount} 個成員 ID；素材路徑在各資產上。`
+    : `${registrations} 筆庫成員列 → ${stage.assets.length} 個資產身分。相同 ID 合併為一張卡；原檔仍一份。`;
+  renderNav();
+  renderCards();
+  updateControls();
+  if (focus) $('view-title').focus();
+}
+
+async function syncKnownMemberships(revision) {
+  const vaultPaths = availableVaults().map(v => v.path);
+  if (!vaultPaths.length || !token) return;
+  try {
+    const response = await post('memberships', {paths: vaultPaths});
+    if (revision !== requestId) return;
+    for (const entry of response.vaults || []) {
+      const folder = entry.requestedPath || entry.path;
+      if (entry.missing) {
+        vaultInfo.delete(pathKey(folder));
+        if (entry.path) vaultInfo.delete(pathKey(entry.path));
+        discoveredVaults = discoveredVaults.filter(p => !samePath(p, folder) && !(entry.path && samePath(p, entry.path)));
+        continue;
+      }
+      const canonical = entry.path || folder;
+      const answer = {name: entry.name, memberIds: entry.members || [], trash: entry.trash};
+      noteVault(folder, answer);
+      if (!samePath(canonical, folder)) noteVault(canonical, answer);
+    }
+    remember();
+  } catch {
+    // Keep any already-cached memberships if batch lookup fails.
+  }
+}
+
+async function loadStage(revision, focus = false) {
+  if (!paths.length) {
+    location.hash = '#/open';
+    return;
+  }
+  stage = await readStage(paths);
+  if (revision !== requestId) return;
+  await syncKnownMemberships(revision);
+  if (revision !== requestId) return;
+  collection = null;
+  sourceView = null;
+  vaultView = null;
+  renderWorkspace(focus);
+}
+
+async function route(focus = false) {
+  if (busy) {
+    pendingRoute = true;
+    pendingFocus = pendingFocus || focus;
+    return;
+  }
+  const revision = ++requestId;
+  selected.clear();
+  $('search').value = '';
+  $('vault-input').value = '';
+  const hash = location.hash || '#/open';
+  if (lightbox) return routeLightbox(hash, revision, focus);
+  if (openCardId) closeReader({restoreFocus:false});
+
+  if (hash === '#/open') {
+    $('entry-page').hidden = false;
+    $('workspace-page').hidden = true;
+    collection = null;
+    sourceView = null;
+    vaultView = null;
+    renderPicker();
+    renderNav();
+    updateControls();
+    document.title = '開啟資產庫 · Chet — Zafkiel';
+    if (focus) $('entry-title').focus();
+    return;
+  }
+
+  if (hash === '#/home' && !paths.length) {
+    location.hash = '#/open';
+    return;
+  }
+  if (!hash.startsWith('#/library/') && !hash.startsWith('#/vault/') && !/^#\/source\/(\d+)$/.test(hash) && hash !== '#/home') {
+    location.hash = '#/open';
+    return;
+  }
+
+  setBusy(true);
+  $('status').textContent = '正在讀取…';
+  try {
+    if (hash.startsWith('#/library/')) {
+      let folder = '';
+      try { folder = decodeURIComponent(hash.slice('#/library/'.length)); } catch { folder = ''; }
+      if (!folder) throw Error('找不到這個資產庫');
+      const result = prefetchedCollection && samePath(prefetchedCollection.folder, folder)
+        ? prefetchedCollection.result
+        : await post('open', {path: folder});
+      prefetchedCollection = null;
+      if (revision !== requestId) return;
+      collection = result;
+      sourceView = null;
+      vaultView = null;
+      const canonicalPath = result.path || folder;
+      removedPaths = removedPaths.filter(p => !samePath(p, canonicalPath) && !samePath(p, folder));
+      noteVault(canonicalPath, {name: result.name, memberIds: (result.assets || []).map(a => a.id), trash: result.trash, storeMissing: result.storeMissing});
+      if (!recent.some(p => samePath(p, canonicalPath))) {
+        recent = [...recent, canonicalPath].slice(-maxSources);
+      }
+      remember();
+      await syncKnownMemberships(revision);
+      if (revision !== requestId) return;
+      renderWorkspace(focus);
+    } else if (hash.startsWith('#/vault/')) {
+      let folder = '';
+      try { folder = decodeURIComponent(hash.slice('#/vault/'.length)); } catch { folder = ''; }
+      if (!folder) throw Error('找不到這個資產庫');
+      const preview = await readStage([folder]);
+      if (revision !== requestId) return;
+      const src = preview.sources?.[0];
+      if (!src) throw Error('找不到這個資產庫');
+      await syncKnownMemberships(revision);
+      if (revision !== requestId) return;
+      vaultView = {...src, assets: preview.assets || []};
+      collection = null;
+      sourceView = null;
+      renderWorkspace(focus);
+    } else if (/^#\/source\/(\d+)$/.test(hash)) {
+      if (!paths.length) throw Error('請先套用開啟狀態');
+      stage = await readStage(paths);
+      if (revision !== requestId) return;
+      await syncKnownMemberships(revision);
+      if (revision !== requestId) return;
+      sourceView = stage.sources[Number(hash.slice('#/source/'.length))];
+      if (!sourceView) throw Error('找不到這個資產庫');
+      collection = null;
+      vaultView = null;
+      renderWorkspace(focus);
+    } else if (hash === '#/home') {
+      await loadStage(revision, focus);
+    }
+    const activeMissingStore = Boolean((collection || sourceView || vaultView)?.storeMissing || (!collection && !sourceView && !vaultView && stage?.storeMissing));
+    $('status').textContent = activeMissingStore ? '找不到資產倉（資產倉可能已搬移）；成員名單已保留，未刪除。' : '';
+    document.title = `${(collection || sourceView || vaultView)?.name || '首頁'} · Chet — Zafkiel`;
+  } catch (error) {
+    prefetchedCollection = null;
+    if (!hash.startsWith('#/vault/')) stage = null;
+    collection = null;
+    sourceView = null;
+    vaultView = null;
+    $('entry-page').hidden = false;
+    $('workspace-page').hidden = true;
+    if (hash.startsWith('#/library/') && error.code === 'NOT_CLASSIFICATION') {
+      let folder = '';
+      try { folder = decodeURIComponent(hash.slice('#/library/'.length)); } catch { folder = ''; }
+      if (folder) {
+        registerSource(folder);
+        $('status').textContent = `已將來源庫「${folderName(folder)}」加入上方清單；確認勾選後點「套用開啟狀態」。`;
+      } else {
+        renderPicker();
+        renderNav();
+        $('status').textContent = error.message;
+      }
+    } else {
+      renderPicker();
+      renderNav();
+      $('status').textContent = error.message;
+    }
+  } finally {
+    setBusy(false);
+    if (pendingRoute) {
+      const nextFocus = pendingFocus;
+      pendingRoute = false;
+      pendingFocus = false;
+      void route(nextFocus);
+    }
+  }
+}
+
+// ---- Lightbox mode: only a backend that models Lightboxes (the demo today) reaches this. ----
+// Like Obsidian's vault picker, the open page asks which Lightbox to open, and the sidebar lists the
+// recent ones. Inside a Lightbox the sidebar lists only its own tags (the Collections it layers) and
+// its 待歸類. Chosen tags filter the cards by intersection, and the sidebar keeps only the tags that
+// the cards on screen carry.
+const lists = {
+  '#/archive': {state:'archived', label:'封存', link:'archive-link'},
+  '#/trash': {state:'trashed', label:'垃圾桶', link:'trash-link'},
+};
+let list = null;
+let tagFilter = [], unsortedView = false, flash = '';
+let selectionAnchor = null, openCardId = null, cardReturnFocus = null;
+let captureComposer = null, composerMod = null, composerSaving = false, composerAutoFolderTitle = false;
+// tagMenu: null | {mode: 'layer' | 'card' | 'bulk', anchor: HTMLElement, assetId?: string}
+let tagMenu = null;
+
+const lightboxWording = [
+  ['#home-link span', 'Lightbox 總覽'],
+  ['#entry-title', '開啟 Lightbox'],
+  ['.entry-panel .intro', 'Lightbox 是一張工作桌：把幾個庫（tag）疊在一起看。選一個最近開過的 Lightbox，或打開別的資料夾、新建一個。'],
+  ['.entry-panel legend', '最近開過的 Lightbox'],
+  ['#open-form > .hint', '開啟後，左欄只列這個 Lightbox 的 tag 和待歸類；要看別的庫，從左欄「加 tag」疊進來。'],
+  ['#open-submit', '開啟 Lightbox'],
+  ['.secondary-open:not(#new-lightbox) summary', '打開別的資料夾'],
+  ['label[for=existing-path]', 'Lightbox 所在資料夾'],
+  ['#existing-submit', '打開'],
+  ['#back-stage', '← 回到 Lightbox'],
+  ['#vault-help', '勾選卡片，替它們加上 tag（新建或既有的庫）。路徑只在資產上。'],
+  ['.identity-note summary', '這些卡如何組成這個 Lightbox？'],
+  ['.identity-note p:last-child', '點開卡片可看 ID、prim path、原檔路徑（在資產上）與它在這個 Lightbox 的 tag。拿掉 tag 不會刪除庫、資產或原檔。'],
+];
+
+// index.html speaks of the opened-vault Stage, which the prototype still uses.
+function useLightboxWording() {
+  for (const [selector, text] of lightboxWording) document.querySelector(selector).textContent = text;
+  $('existing-path').placeholder = 'Lightbox 所在資料夾（完整路徑）';
+  $('vault-picker-link').hidden = true;
+  $('lightbox-picker-link').hidden = false;
+  document.querySelector('.search-label').hidden = true;
+  document.querySelector('.open-hint').hidden = true;
+  document.querySelector('.add-library').hidden = true;
+  $('add-vault-form').hidden = true;
+  $('new-lightbox').hidden = false;
+  for (const details of document.querySelectorAll('.secondary-open')) details.open = true;
+}
+
+function noteLightbox(result) {
+  if (!result?.lightbox) return;
+  const {recent: boxes, current} = result.lightbox;
+  if (current) {
+    const active = new Set(current.assets.filter(a => a.state === 'active').map(a => a.id));
+    current.unsorted = current.unsorted.filter(id => active.has(id));
+    for (const tag of current.tags) tag.count = tag.members.filter(id => active.has(id)).length;
+    current.activeCount = active.size;
+  }
+  lightbox = {
+    draftEpoch: result.lightbox.draftEpoch,
+    recent: boxes,
+    current: current && {...current, tags: current.tags.map(t => ({...t, members: new Set(t.members)})), unsorted: new Set(current.unsorted)},
+  };
+  tagFilter = tagFilter.filter(path => lightbox.current?.tags.some(t => t.path === path));
+}
+
+const tagAt = path => lightbox.current.tags.find(t => t.path === path);
+const tagsOf = asset => lightbox.current.tags.filter(t => t.members.has(asset.id));
+const isUnsorted = asset => lightbox.current.unsorted.has(asset.id);
+const plainBodyLine = body => String(body || '').replace(/^#{1,6}\s+|^>\s+|^[-*+]\s+/gm, '').replace(/[*_`~]/g, '').split(/\r?\n/).find(l => l.trim())?.trim() || '';
+const cardLabel = asset => asset.title || plainBodyLine(asset.body).slice(0, 40) || asset.materials?.[0]?.name || '未命名';
+
+// The cards on the page before the search box: 待歸類, or every card that carries all chosen tags.
+function lightboxCards() {
+  const cards = lightbox.current.assets.filter(asset => asset.state === (list?.state || 'active'));
+  if (list) return cards;
+  if (unsortedView) return cards.filter(isUnsorted);
+  const chosen = tagFilter.map(tagAt);
+  return cards.filter(asset => chosen.every(tag => tag.members.has(asset.id)));
+}
+
+const searchText = () => $('search').value.trim().toLocaleLowerCase();
+// The cards on screen: lightboxCards() narrowed by the search box. The sidebar counts these same cards.
+const visibleCards = (query = searchText()) => lightboxCards()
+  .filter(asset => {
+    const base = asset.title || asset.body || asset.materials?.[0]?.name || '';
+    return `${base} ${tagsOf(asset).map(t => t.name).join(' ')}`.toLocaleLowerCase().includes(query);
+  });
+
+const visibleCardOrder = () => visibleCards().map(a => a.id);
+
+function pruneSelection() {
+  const shown = new Set(visibleCardOrder());
+  for (const id of [...selected]) if (!shown.has(id)) selected.delete(id);
+  if (selectionAnchor && !shown.has(selectionAnchor)) selectionAnchor = null;
+}
+
+function syncSelectionUi() {
+  const header = document.querySelector('header');
+  const active = Boolean(lightbox?.current) && $('entry-page').hidden && selected.size > 0;
+  header.classList.toggle('selecting', active);
+  for (const child of header.children) {
+    if (child.id === 'selection-bar') child.hidden = !active;
+    else child.hidden = active;
+  }
+  $('selection-title').textContent = active ? `已選取 ${selected.size} 筆資產` : '';
+  $('assets').classList.toggle('has-selection', active);
+  for (const card of $('assets').querySelectorAll('.asset-card')) {
+    const isSel = selected.has(card.dataset.assetId);
+    card.classList.toggle('selected', isSel);
+    const check = card.querySelector('.card-check');
+    if (check) check.setAttribute('aria-pressed', String(isSel));
+  }
+}
+
+function clearSelection() {
+  selected.clear();
+  selectionAnchor = null;
+  if (tagMenu?.mode === 'bulk') closeTagMenu({restoreFocus: false});
+  syncSelectionUi();
+}
+
+function applyCardSelection(id, {shift = false, fromCheck = true} = {}) {
+  if (list?.state === 'trashed') return;
+  const order = visibleCardOrder();
+  const end = order.indexOf(id);
+  if (end < 0) return;
+  const start = selectionAnchor ? order.indexOf(selectionAnchor) : -1;
+  if (shift && start >= 0) {
+    const want = fromCheck ? !selected.has(id) : true;
+    const [lo, hi] = start <= end ? [start, end] : [end, start];
+    for (const key of order.slice(lo, hi + 1)) {
+      if (want) selected.add(key);
+      else selected.delete(key);
+    }
+  } else {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    selectionAnchor = id;
+  }
+  if (tagMenu?.mode === 'bulk' && selected.size === 0) closeTagMenu({restoreFocus: false});
+  syncSelectionUi();
+  if (tagMenu?.mode === 'bulk') renderTagMenu();
+}
+
+function positionTagMenu() {
+  if (!tagMenu) return;
+  const menu = $('tag-menu');
+  const rect = tagMenu.anchor.getBoundingClientRect();
+  if (!rect.width && !rect.height) return;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 900;
+  const width = menu.offsetWidth || 264;
+  const height = menu.offsetHeight || 240;
+  const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+  let top = rect.bottom + 6;
+  if (top + height > vh - 12 && rect.top - height - 6 >= 12) top = rect.top - height - 6;
+  top = Math.max(12, Math.min(top, Math.max(12, vh - height - 12)));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function closeTagMenu({restoreFocus = true} = {}) {
+  if (!tagMenu) return;
+  const anchor = tagMenu.anchor;
+  tagMenu = null;
+  anchor?.setAttribute('aria-expanded', 'false');
+  $('tag-menu').hidden = true;
+  $('tag-menu-input').value = '';
+  $('tag-menu-list').replaceChildren();
+  if (restoreFocus && anchor?.isConnected && !anchor.closest('[hidden]')) anchor.focus();
+}
+
+function openTagMenu(mode, anchor, extra = {}) {
+  if (busy || !lightbox?.current || (mode === 'card' && currentCard()?.state === 'trashed')) return;
+  if (tagMenu && tagMenu.mode === mode && tagMenu.anchor === anchor && tagMenu.assetId === extra.assetId) {
+    closeTagMenu();
+    return;
+  }
+  closeTagMenu({restoreFocus: false});
+  tagMenu = {mode, anchor, ...extra};
+  anchor.setAttribute('aria-expanded', 'true');
+  $('tag-menu').hidden = false;
+  $('tag-menu-input').value = '';
+  renderTagMenu();
+  positionTagMenu();
+  $('tag-menu-input').focus();
+}
+
+function allLightboxCollections() {
+  return [
+    ...lightbox.current.tags.map(t => ({...t, layered: true})),
+    ...lightbox.current.others.map(c => ({...c, layered: false})),
+  ];
+}
+
+function describeUntag(asset, result) {
+  const prefix = `已從「${result.name}」移除「${cardLabel(asset)}」。`;
+  if (result.unsorted.includes(asset.id)) return prefix + '這個 Lightbox 裡它沒有 tag 了，已回到待歸類（不會進垃圾桶）。';
+  if (currentCard()?.state === 'archived') return prefix + '這張卡仍在封存。';
+  return prefix + '它還有其他 tag，所以不會進待歸類。';
+}
+
+function describeTagAdd(result) {
+  return (result.created
+    ? `已建立 tag「${result.name}」並加入 ${result.added} 筆（未複製原檔）。`
+    : result.added > 0 ? `已將 ${result.added} 筆加入「${result.name}」。` : `所選資產已在「${result.name}」中。`)
+    + (result.layered ? `「${result.name}」原本不在這個 Lightbox，已一起疊進來。` : '');
+}
+
+function describeLayer(result) {
+  if (result.created) return `已建立並加上 tag「${result.name}」。`;
+  if (result.alreadyLayered) return `「${result.name}」已經在這個 Lightbox 裡。`;
+  return `已加 tag「${result.name}」：這個 Lightbox 多了 ${result.added} 張卡。`;
+}
+
+async function submitLayerByName(name) {
+  closeTagMenu({restoreFocus: false});
+  await changeLightbox('lightbox/layer', {name}, describeLayer);
+}
+
+async function submitLayerByPath(collectionPath) {
+  closeTagMenu({restoreFocus: false});
+  await changeLightbox('lightbox/layer', {collection: collectionPath}, describeLayer);
+}
+
+async function changeReaderTag(asset, name, path, remove = false) {
+  if (busy || composerSaving || asset.state === 'trashed') return false;
+  if (editorHome && (name === '垃圾桶' || name === '封存')) {
+    await closeComposer();
+    if (editorHome) return false;
+  }
+  if (remove) {
+    return changeLightbox('lightbox/untag', {collection:path, members:[asset.id]},
+      result => describeUntag(asset, result), {keepSelection:true});
+  }
+  const payload = path ? {collection:path} : {name};
+  return changeLightbox('lightbox/tag', {...payload, members:[asset.id]}, describeTagAdd, {keepSelection:true});
+}
+
+function renderTagMenu() {
+  if (!tagMenu || !lightbox?.current) {
+    closeTagMenu({restoreFocus: false});
+    return;
+  }
+  const current = lightbox.current;
+  const input = $('tag-menu-input');
+  const raw = input.value.trim();
+  const q = raw.toLocaleLowerCase();
+  const list = $('tag-menu-list');
+  const rows = [];
+
+  if (tagMenu.mode === 'layer') {
+    $('tag-menu-title').textContent = '加 tag 到這個 Lightbox';
+    input.placeholder = '選擇既有庫或輸入新 tag 名稱';
+    const matches = current.others.filter(c => !q || c.name.toLocaleLowerCase().includes(q));
+    for (const c of matches) {
+      const btn = el('button', 'tag-menu-item', c.name);
+      btn.type = 'button';
+      btn.disabled = busy;
+      btn.append(el('span', 'tag-menu-meta', `${c.members} 筆`));
+      btn.addEventListener('click', () => void submitLayerByPath(c.path));
+      rows.push(btn);
+    }
+    const alreadyHere = raw && current.tags.find(t => nameKey(t.name) === nameKey(raw));
+    const exactOther = raw && current.others.find(c => nameKey(c.name) === nameKey(raw));
+    if (alreadyHere) {
+      rows.push(el('p', 'tag-menu-hint', `「${alreadyHere.name}」已在這個 Lightbox 中。`));
+    } else if (raw && !exactOther) {
+      const create = el('button', 'tag-menu-create', `＋ 建立並加上「${raw}」`);
+      create.type = 'button';
+      create.disabled = busy;
+      create.addEventListener('click', () => void submitLayerByName(raw));
+      rows.push(create);
+    } else if (!raw && !current.others.length) {
+      rows.push(el('p', 'tag-menu-hint', '既有庫都已在這個 Lightbox，可直接輸入新 tag 名稱建立。'));
+    }
+  } else if (tagMenu.mode === 'card') {
+    const asset = current.assets.find(a => a.id === tagMenu.assetId);
+    if (!asset) {
+      closeTagMenu({restoreFocus: false});
+      return;
+    }
+    $('tag-menu-title').textContent = '變更標籤';
+    input.placeholder = '搜尋或建立新標籤';
+    const all = allLightboxCollections();
+    const matches = all.filter(c => !q || c.name.toLocaleLowerCase().includes(q));
+    for (const item of matches) {
+      const has = item.layered && item.members.has(asset.id);
+      const label = el('label', 'tag-menu-check');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = has;
+      box.disabled = busy;
+      box.addEventListener('change', () => {
+        void changeReaderTag(asset, item.name, item.path, has);
+      });
+      label.append(box, el('span', '', item.name));
+      if (!item.layered) label.append(el('span', 'tag-menu-meta', '其他庫'));
+      rows.push(label);
+    }
+    const exact = raw && all.find(c => nameKey(c.name) === nameKey(raw));
+    if (raw && !exact) {
+      const create = el('button', 'tag-menu-create', `＋ 建立「${raw}」`);
+      create.type = 'button';
+      create.disabled = busy;
+      create.addEventListener('click', async () => {
+        const saved = await changeReaderTag(asset, raw);
+        if (saved && tagMenu?.mode === 'card') {
+          $('tag-menu-input').value = '';
+          renderTagMenu();
+          $('tag-menu-input').focus();
+        }
+      });
+      rows.push(create);
+    }
+  } else if (tagMenu.mode === 'bulk') {
+    const ids = visibleCardOrder().filter(id => selected.has(id));
+    if (!ids.length) {
+      closeTagMenu({restoreFocus: false});
+      return;
+    }
+    $('tag-menu-title').textContent = `新增標籤（已選 ${ids.length} 筆）`;
+    input.placeholder = '搜尋或建立新標籤';
+    const all = allLightboxCollections();
+    const matches = all.filter(c => !q || c.name.toLocaleLowerCase().includes(q));
+    for (const item of matches) {
+      const hits = item.layered ? ids.filter(id => item.members.has(id)).length : 0;
+      const state = hits === 0 ? 'none' : hits === ids.length ? 'all' : 'some';
+      const label = el('label', 'tag-menu-check');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = state === 'all';
+      box.indeterminate = state === 'some';
+      box.setAttribute('aria-checked', state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false');
+      box.disabled = busy;
+      box.addEventListener('change', () => {
+        if (state === 'all') {
+          void changeLightbox('lightbox/untag', {collection: item.path, members: ids}, result => (result.unsorted.length
+            ? `已從「${result.name}」移除 ${result.removed} 筆；其中 ${result.unsorted.length} 筆沒有其他 tag，已回到待歸類（不會進垃圾桶）。`
+            : `已從「${result.name}」移除 ${result.removed} 筆。`), {keepSelection: true});
+        } else {
+          void changeLightbox('lightbox/tag', {collection: item.path, members: ids}, describeTagAdd, {keepSelection: true});
+        }
+      });
+      label.append(box, el('span', '', item.name));
+      if (state === 'some') label.append(el('span', 'tag-menu-meta', `${hits}/${ids.length}`));
+      else if (!item.layered) label.append(el('span', 'tag-menu-meta', '其他庫'));
+      rows.push(label);
+    }
+    const exact = raw && all.find(c => nameKey(c.name) === nameKey(raw));
+    if (raw && !exact) {
+      const create = el('button', 'tag-menu-create', `＋ 建立「${raw}」`);
+      create.type = 'button';
+      create.disabled = busy;
+      create.addEventListener('click', async () => {
+        const saved = await changeLightbox('lightbox/tag', {name: raw, members: ids}, describeTagAdd, {keepSelection: true});
+        if (saved && tagMenu?.mode === 'bulk') {
+          $('tag-menu-input').value = '';
+          renderTagMenu();
+          $('tag-menu-input').focus();
+        }
+      });
+      rows.push(create);
+    }
+  }
+  list.replaceChildren(...rows);
+  positionTagMenu();
+}
+
+let reader, photoHistory, editorHome;
+const currentCard = () => (lightbox?.current?.assets || scopedAssets()).find(a => a.id === openCardId);
+
+function openReader(assetId, returnFocus) {
+  if (busy || composerSaving || captureComposer.expanded) return;
+  closeTagMenu({restoreFocus: false});
+  $('reader-status').textContent = '';
+  openCardId = assetId;
+  cardReturnFocus = returnFocus;
+  photoHistory = new composerMod.ActionHistory(refreshHistory);
+  reader.render();
+  refreshHistory();
+  $('asset-page').scrollTop = 0;
+  document.querySelector('header').inert = document.querySelector('.layout').inert = true;
+}
+
+function closeReader({restoreFocus = true} = {}) {
+  if (!openCardId) return;
+  retry.hidden = true;
+  if (tagMenu?.mode === 'card') closeTagMenu({restoreFocus: false});
+  reader.release();
+  if (editorHome) {
+    resetComposer();
+    editorHome.replaceWith($('composer'));
+    editorHome = null;
+    $('tags-toggle').hidden = false;
+    $('attachment-toggle').hidden = false;
+    $('composer').hidden = !lightbox || Boolean(list);
+  }
+  document.querySelector('header').inert = document.querySelector('.layout').inert = false;
+  const id = openCardId;
+  openCardId = null;
+  $('asset-page').hidden = true;
+  if (restoreFocus) {
+    const target = cardReturnFocus?.isConnected
+      ? cardReturnFocus
+      : [...$('assets').children].find(card => card.dataset.assetId === id);
+    (target || $('view-title')).focus();
+  }
+  cardReturnFocus = photoHistory = null;
+}
+
+function finishReader() {
+  if (busy || composerSaving) return;
+  if (editorHome) void closeComposer();
+  else closeReader();
+}
+
+function editCard(asset) {
+  if (editorHome || busy || !asset || asset.state === 'trashed') return;
+  editorHome = document.createComment('composer');
+  $('composer').before(editorHome);
+  reader.showEditor($('composer'));
+  refreshHistory();
+  $('asset-tags').hidden = false;
+  $('tags-toggle').hidden = true;
+  $('attachment-toggle').hidden = !lightbox;
+  captureComposer.title = asset.title || '';
+  captureComposer.setBody(asset.body || '');
+  captureComposer.expand(false);
+  updateComposerUi();
+  $('title').focus();
+}
+
+async function editPrototypeCard(asset, title, body) {
+  const vault = vaultFolderFromFile(asset.sources[0]);
+  const write = revision => post('edit-asset', {vault, id:asset.id, revision, title, body});
+  try {
+    return await write(asset.revision);
+  } catch (error) {
+    if (!['REVISION_CONFLICT', 'ASSET_CHANGED'].includes(error.code)) throw error;
+    const fresh = await readStage(!collection && !vaultView && stage && paths.length ? paths : [vault]);
+    const latest = fresh.assets.find(a => a.id === asset.id && !a.issues.length);
+    if (!latest || !window.confirm('這份資產已有新版本。要用目前的編輯內容取代新版本嗎？')) throw error;
+    return write(latest.revision);
+  }
+}
+
+async function saveCard(asset, title, body, additions) {
+  if (!lightbox) {
+    setBusy(true);
+    try {
+      const result = await editPrototypeCard(asset, title, body);
+      Object.assign(asset, result);
+      if (collection) {
+        collection = await post('open', {path:collection.path});
+      } else if (vaultView) {
+        const preview = await readStage([vaultView.path]);
+        vaultView = {...preview.sources[0], assets:preview.assets};
+      } else if (stage && paths.length) {
+        stage = await readStage(paths);
+      }
+      renderCards();
+      $('status').textContent = '資產已保存。';
+      return true;
+    } catch (error) {
+      $('status').textContent = error.message;
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  const data = {id:asset.id, title, body};
+  if (additions.length) Object.assign(data, {materials:[...asset.materials, ...additions], coverIndex:asset.coverIndex});
+  return changeLightbox('lightbox/update-asset', data, () => '資產已保存。', {keepSelection:true});
+}
+
+function readerGallery(asset) {
+  return asset.materials.map((m, index) => {
+    const name = m.name || folderName(m.locator || '') || '檔案';
+    const url = materialUrl(asset, m);
+    const image = m.kind === 'image' || (!lightbox && imageExtRe.test(name));
+    const material = {...m, name, mime:url.match(/^data:([^;,]+)/)?.[1] || m.mime};
+    return {material, index, url, owner:asset, key:String(index), listed:true, previewKind:image?'image':'file'};
+  });
+}
+
+async function changePicture(item, remove) {
+  const history = photoHistory;
+  const {id, materials, coverIndex} = currentCard();
+  const next = remove ? materials.filter((_, i) => i !== item.index) : materials;
+  const cover = remove ? next.indexOf(materials[coverIndex]) : item.index;
+  const apply = async (materials, coverIndex, retryAction) => {
+    const saved = await changeLightbox('lightbox/update-asset', {id, materials, coverIndex},
+      () => '資產已保存。', {keepSelection:true, retryAction});
+    if (!saved && history.busy) throw Error($('status').textContent);
+    return saved;
+  };
+  const action = {
+    undo:()=>apply(materials, coverIndex, () => history.run('undo')),
+    redo:()=>apply(next, cover, () => history.run('redo')),
+  };
+  const save = async () => {
+    const saved = await apply(next, cover, save);
+    if (saved) history.push(action);
+    return saved;
+  };
+  return save();
+}
+
+function refreshHistory() {
+  reader.lightbox.refresh();
+  for (const {button, direction} of reader.historyTools) {
+    const available = direction === 'undo' ? photoHistory.canUndo : photoHistory.canRedo;
+    button.disabled = busy || !!editorHome || currentCard()?.state === 'trashed' || !available;
+  }
+}
+
+function canChange() {
+  return Boolean(lightbox && openCardId) && !busy && !editorHome && currentCard()?.state !== 'trashed';
+}
+
+function mountCardReader() {
+  reader = composerMod.mountReader({
+    load:currentCard,
+    state:asset=>asset.state,
+    changeState:lightbox ? async (id, state) => {
+      if (busy || composerSaving) return;
+      const asset = currentCard();
+      if (editorHome) {
+        await closeComposer();
+        if (editorHome) return;
+      }
+      const restoring = state === 'active';
+      if (!asset || asset.id !== id || (asset.state === 'trashed' && !restoring)) return;
+      const name = (restoring ? asset.state : state) === 'trashed' ? '垃圾桶' : '封存';
+      const payload = restoring ? {collection: tagsOf(asset).find(t => t.name === name).path} : {name};
+      await changeLightbox(restoring ? 'lightbox/untag' : 'lightbox/tag', {...payload, members: [id]},
+        () => '已更新資產狀態。', {closeOnSave: true});
+    } : null,
+    externalFocus:()=>Boolean(tagMenu),
+    history:lightbox ? direction=>canChange() && photoHistory.run(direction) : null,
+    edit:editCard,
+    canEdit:asset=>Boolean(lightbox || (asset.revision && asset.sources?.length && !asset.issues.length && /^\d+$/.test(asset.revision))),
+    canAppend:()=>Boolean(lightbox),
+    append:event=>{
+      if (currentCard()?.state === 'trashed') return;
+      event.stopPropagation();
+      editCard(currentCard());
+      $('attachment-toggle').click();
+    },
+    close:finishReader,
+    body:(asset,node)=>renderBodyInto(node,asset.body),
+    tags:renderReaderTags,
+    gallery:readerGallery,
+    decorateMaterial({material, url},card,open) {
+      if (open.dataset.kind === 'image') return;
+      open.disabled = true;
+      if (lightbox && material.kind === 'file' && url) {
+        const link = el('a', '', '下載');
+        link.href = url;
+        link.download = material.name;
+        card.append(link);
+      }
+    },
+    viewer:{
+      acceptMedia(item) {
+        const asset = currentCard();
+        const material = asset?.materials[item.index];
+        if (!material || item.owner !== asset || item.previewKind !== 'image' || !item.url) return false;
+        if (lightbox && (material.kind !== 'image' || item.material.kind !== 'image' ||
+          !/^(data:image\/|blob:)/.test(item.url))) return false;
+        return item.url === materialUrl(asset, material);
+      },
+      onLeaveItem() {
+        if (retry.closest('.lightbox-toolbar')) retry.hidden = true;
+      },
+      canMutate:canChange,
+      isCover:item=>item.index === currentCard()?.materials.indexOf(firstImageMaterial(currentCard())),
+      onCover:item=>changePicture(item,false),
+      onRemove:item=>changePicture(item,true),
+      onUndo:()=>photoHistory.run('undo'),
+      onRedo:()=>photoHistory.run('redo'),
+      isUndoAvailable:()=>canChange() && photoHistory.canUndo,
+      isRedoAvailable:()=>canChange() && photoHistory.canRedo,
+    },
+  });
+  const details = el('details','asset-details');
+  details.append(el('summary','','資產身分與位置'),el('dl'));
+  reader.sheet.append(details);
+  const tag = el('button','','＋ 標籤');
+  tag.id = 'reader-tag';
+  tag.setAttribute('aria-haspopup','dialog');
+  tag.addEventListener('click',()=>openTagMenu('card',tag,{assetId:openCardId}));
+  $('asset-tags').after(tag);
+  tag.hidden = !lightbox;
+  const status = el('p');
+  status.id = 'reader-status';
+  status.setAttribute('role','status');
+  reader.sheet.prepend(status);
+  new MutationObserver(()=>{if(openCardId)status.textContent=$('status').textContent;})
+    .observe($('status'),{childList:true});
+}
+
+function formatDemoSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  return composerMod ? composerMod.formatFileSize(bytes) : `${bytes} B`;
+}
+
+function renderBodyInto(node, markdown, {excerpt = false} = {}) {
+  if (!markdown) {
+    node.replaceChildren();
+    return;
+  }
+  if (composerMod?.renderRichText) {
+    node.innerHTML = composerMod.renderRichText(markdown, {stripLinks: excerpt, stripImages: excerpt});
+  } else {
+    node.textContent = markdown;
+  }
+}
+
+function renderReaderTags(asset,node) {
+  if (!lightbox) {
+    node.replaceChildren(...membershipNames(asset).map(name=>el('span','chip',name)));
+    reader.sheet.querySelector('.asset-details').replaceChildren(...cardReturnFocus.querySelector('.asset-details').cloneNode(true).childNodes);
+    return;
+  }
+  const tags = tagsOf(asset);
+  const trashed = asset.state === 'trashed';
+  $('reader-tag').hidden = trashed;
+  if (trashed && tagMenu?.mode === 'card') closeTagMenu({restoreFocus: false});
+  const chipNodes = tags.map(tag => {
+    if (trashed || tag.name === '封存') return el('span', 'chip', tag.name);
+    const chip = el('span', 'chip chip-editable');
+    chip.append(document.createTextNode(tag.name));
+    const x = el('button', 'chip-remove', '×');
+    x.type = 'button';
+    x.disabled = busy;
+    x.title = `從「${tag.name}」移除`;
+    x.setAttribute('aria-label', `移除標籤「${tag.name}」`);
+    x.addEventListener('click', () => {
+      void changeLightbox('lightbox/untag', {collection: tag.path, members: [asset.id]}, result => describeUntag(asset, result), {keepSelection: true});
+    });
+    chip.append(x);
+    return chip;
+  });
+  if (isUnsorted(asset)) chipNodes.push(el('span', 'chip unsorted', '待歸類'));
+  node.replaceChildren(...chipNodes);
+
+  const rows = [
+    ['資產 ID', asset.id],
+    ['Prim path', asset.primPath],
+    ...(asset.materials.length
+      ? asset.materials.map(m => {
+        if (m.kind === 'folder') {
+          return [`素材（${m.name}）`, '示範只記下資料夾名稱；正式產品會讓資料夾留在原位置'];
+        }
+        if (!m.linked) {
+          if (!m.url) return [`素材（${m.name}）`, '示範未保存檔案內容'];
+          const sz = formatDemoSize(m.size);
+          return [`素材（${m.name}）`, `已複製一份 · ${m.name}${sz ? `（${sz}）` : ''}`];
+        }
+        return ['原檔位置（在資產上）', `留在原位置 · ${m.locator || m.name}`];
+      })
+      : [['原檔位置（在資產上）', '無（新增的文字資產）']]),
+    ['這個 Lightbox 的 tag', tags.map(t => t.name).join('、') || '無（待歸類）'],
+    ...(asset.body ? [['完整說明', asset.body]] : []),
+  ];
+  const dl = reader.sheet.querySelector('.asset-details dl');
+  dl.replaceChildren();
+  for (const [k, v] of rows) dl.append(el('dt', '', k), el('dd', '', v));
+}
+
+function updateComposerUi() {
+  if (!captureComposer) return;
+  const locked = busy || composerSaving;
+  captureComposer.dom.open.disabled = locked;
+  captureComposer.dom.title.disabled = locked;
+  captureComposer.dom.complete.disabled = locked;
+  captureComposer.dom.attachmentToggle.disabled = locked;
+  captureComposer.dom.moreToggle.disabled = locked;
+  captureComposer.dom.filesButton.disabled = locked;
+  captureComposer.dom.folderButton.disabled = locked;
+  captureComposer.editor.editable(!locked);
+  captureComposer.syncToolbar(locked, {adding: composerSaving});
+  const selectedRows = captureComposer.rows.filter(r => r.selected);
+  captureComposer.dom.selectionCount.textContent = `已選 ${selectedRows.length} / ${captureComposer.rows.length} 份素材`;
+}
+
+function openComposer(focus = true) {
+  if (busy || composerSaving || !lightbox?.current || !captureComposer) return;
+  if (openCardId) return editCard(currentCard());
+  clearSelection();
+  closeTagMenu({restoreFocus: false});
+  captureComposer.renderTags();
+  captureComposer.expand(focus);
+  updateComposerUi();
+}
+
+function resetComposer() {
+  if (!captureComposer) return;
+  retry.hidden = true;
+  if (captureComposer.expanded && journal) {
+    const current = journal;
+    const clear = () => current.remove().catch(() => offerRetry('無法清除已保存的草稿。', clear));
+    void clear();
+  }
+  composerAutoFolderTitle = false;
+  captureComposer.collapse({resetPanels: true});
+  captureComposer.releaseRows();
+  captureComposer.tags = [];
+  captureComposer.title = '';
+  captureComposer.setBody('');
+  captureComposer.renderRows();
+  captureComposer.renderTags();
+  updateComposerUi();
+}
+
+function hasComposerContent() {
+  if (!captureComposer) return false;
+  const selectedRows = captureComposer.rows.filter(r => r.selected && !r.error);
+  const title = captureComposer.title.trim();
+  const text = captureComposer.text().trim();
+  const effectiveTitle = composerAutoFolderTitle && !selectedRows.length && !text ? '' : title;
+  return Boolean(effectiveTitle || text || selectedRows.length);
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function fileToDataUrl(file, mime = file.type || 'application/octet-stream') {
+  const buf = await file.arrayBuffer();
+  return `data:${mime};base64,${bytesToBase64(new Uint8Array(buf))}`;
+}
+
+async function downscaleImageFile(file) {
+  const maxRawBytes = 25 * 1024 * 1024;
+  const targetChars = 300_000;
+  const hardLimitChars = 550_000;
+  if (file.size > maxRawBytes) {
+    throw Error(`圖片「${file.name}」超過 25 MB，示範模式存於瀏覽器 localStorage，請換較小的圖片。`);
+  }
+  if (file.type === 'image/svg+xml') {
+    const raw = await fileToDataUrl(file);
+    if (raw.length > hardLimitChars) throw Error(`圖片「${file.name}」過大，請換較小的圖片。`);
+    return raw;
+  }
+  let dataUrl = null;
+  if (typeof Image !== 'undefined' && typeof document !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+    const probe = document.createElement('canvas');
+    const canCanvas = typeof probe.getContext === 'function' && Boolean(probe.getContext('2d'));
+    if (canCanvas) {
+      const objUrl = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const i = new Image();
+          const timer = setTimeout(() => reject(Error('timeout')), 8000);
+          i.onload = () => { clearTimeout(timer); resolve(i); };
+          i.onerror = () => { clearTimeout(timer); reject(Error('decode')); };
+          i.src = objUrl;
+        });
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        if (nw > 0 && nh > 0) {
+          const draw = (maxSide, mime, quality) => {
+            const scale = Math.min(1, maxSide / Math.max(nw, nh));
+            const w = Math.max(1, Math.round(nw * scale));
+            const h = Math.max(1, Math.round(nh * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (mime === 'image/jpeg') {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, w, h);
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            return quality === undefined ? canvas.toDataURL(mime) : canvas.toDataURL(mime, quality);
+          };
+          if (file.type === 'image/png' && Math.max(nw, nh) <= 640) {
+            const pngUrl = draw(640, 'image/png');
+            if (pngUrl.length <= 220_000) dataUrl = pngUrl;
+          }
+          if (!dataUrl) {
+            for (const [maxSide, quality] of [[960, 0.78], [720, 0.72], [540, 0.62], [400, 0.52]]) {
+              const candidateUrl = draw(maxSide, 'image/jpeg', quality);
+              dataUrl = candidateUrl;
+              if (candidateUrl.length <= targetChars) break;
+            }
+          }
+        }
+      } catch {
+        dataUrl = null;
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
+    }
+  }
+  if (!dataUrl) dataUrl = await fileToDataUrl(file, file.type.startsWith('image/') ? file.type : 'image/png');
+  if (dataUrl.length > hardLimitChars) {
+    throw Error(`圖片「${file.name}」壓縮後仍過大，超出瀏覽器 localStorage 示範限制，請換較小的圖片。`);
+  }
+  return dataUrl;
+}
+
+async function prepareDemoMaterials(selectedRows) {
+  const out = [];
+  for (const r of selectedRows) {
+    if (r.kind === 'folder') {
+      out.push({kind: 'folder', name: r.path});
+    } else if (/^image\//i.test(r.file?.type || '') || imageExtRe.test(r.path || '')) {
+      const url = await downscaleImageFile(r.file);
+      out.push({
+        kind: 'image',
+        name: r.path || r.file.name || '圖片.png',
+        url,
+        size: r.file?.size || 0,
+        mime: r.file?.type || 'image/png',
+        linked: false,
+      });
+    } else {
+      if (r.file.size > 300 * 1024) {
+        throw Error(`檔案「${r.file.name}」超過示範模式的 300 KB 上限，請移除或改選較小的檔案。`);
+      }
+      out.push({
+        kind: 'file',
+        name: r.file.name,
+        size: r.file.size,
+        mime: r.file.type || 'application/octet-stream',
+        url: await fileToDataUrl(r.file),
+      });
+    }
+  }
+  return out;
+}
+
+async function addDemoFiles(incoming) {
+  if (!captureComposer || busy || composerSaving || !lightbox?.current) return;
+  if (!incoming?.length) return;
+  if (captureComposer.rows.length + incoming.length > 50) {
+    offerRetry('單次示範最多加入 50 份素材，請縮小範圍。', () => addDemoFiles(incoming));
+    return;
+  }
+  if (!captureComposer.expanded) openComposer(false);
+  const folder = composerMod.selectionFolder(incoming);
+  if (folder && !captureComposer.title.trim()) {
+    captureComposer.title = folder;
+    composerAutoFolderTitle = true;
+  }
+  for (const item of incoming) {
+    captureComposer.rows.push(captureComposer.candidate(item.file, item.path));
+  }
+  captureComposer.renderRows();
+  rememberDraft();
+  updateComposerUi();
+  $('status').textContent = `已加入 ${incoming.length} 份素材；關閉時保存。`;
+}
+
+async function handleDemoPasteFiles(files, payload) {
+  if (!captureComposer || busy || composerSaving || !lightbox?.current) return;
+  if (!files.length) {
+    $('status').textContent = '瀏覽器無法取得檔案總管的原始路徑；請改貼圖片，或從附件選單選「圖片或檔案…」或「資料夾…」。';
+    return;
+  }
+  if (!captureComposer.expanded) openComposer(false);
+  if (payload) captureComposer.insertPayload(payload);
+  await addDemoFiles(files.map(file => ({file, path: file.name || '貼上的圖片.png'})));
+}
+
+async function handleDemoWebContent(payload) {
+  if (!captureComposer || busy || composerSaving || !lightbox?.current) return;
+  if (!captureComposer.expanded) openComposer(false);
+  captureComposer.insertPayload(payload);
+  const incoming = [];
+  let skippedRemote = 0;
+  for (const url of payload.images) {
+    if (url.startsWith('data:')) {
+      try {
+        const file = await composerMod.webImageFile(url);
+        incoming.push({file, path: file.name});
+      } catch (error) {
+        offerRetry('無法讀取貼上的圖片，請確認圖片可以開啟。', () => handleDemoWebContent({images:[url], text:''}));
+      }
+    } else {
+      skippedRemote++;
+    }
+  }
+  if (incoming.length) await addDemoFiles(incoming);
+  if (skippedRemote) {
+    $('status').textContent = '示範模式不抓取外部網址圖片，請改用「複製圖片」後 Ctrl+V，或透過「圖片或檔案…」加入。';
+  }
+}
+
+function handleDemoPasteText(payload, event) {
+  if (!captureComposer || busy || composerSaving || !lightbox?.current) return;
+  event.preventDefault();
+  if (!captureComposer.expanded) openComposer(false);
+  captureComposer.insertPayload(payload);
+}
+
+async function handleDemoDropFiles(transfer) {
+  if (!captureComposer || busy || composerSaving || !lightbox?.current) return;
+  try {
+    const files = await captureComposer.droppedFiles(transfer);
+    if (files.length) await addDemoFiles(files);
+    else $('status').textContent = '沒有可加入的檔案；空資料夾不會成為素材。';
+  } catch (error) {
+    offerRetry(error.code === 'SOURCE_SELECTION_REQUIRED'
+      ? '瀏覽器拖放無法取得資料夾的原始路徑，請從附件選單選「資料夾…」。'
+      : (error.message || '無法讀取這個資料夾，請從附件選單選「資料夾…」。'), () => handleDemoDropFiles(transfer));
+  }
+}
+
+const retry = el('button', 'primary', '重試');
+retry.id = 'retry';
+retry.hidden = true;
+function offerRetry(message, action) {
+  $('status').textContent = message;
+  const target = reader?.lightbox.active ? document.querySelector('.lightbox-status') : openCardId ? $('reader-status') : $('status');
+  target.textContent = message;
+  target.after(retry);
+  retry.hidden = false;
+  retry.onclick = () => {
+    retry.hidden = true;
+    void action();
+  };
+  retry.scrollIntoView?.({block:'nearest'});
+}
+
+let journal;
+const draftKeys = new Map();
+async function openJournal(fresh = false) {
+  const legacy = 'chet:' + lightbox.current.path;
+  const runtime = legacy + ':' + lightbox.draftEpoch;
+  if (fresh || !draftKeys.has(runtime)) {
+    let storage;
+    try { storage = window.sessionStorage; } catch {}
+    draftKeys.set(runtime, composerMod.tabDraftKey(runtime, {sessionStorage:storage, locks:navigator.locks, fresh}));
+  }
+  const store = new composerMod.BrowserDraftStore(await draftKeys.get(runtime));
+  if (!fresh && !lightbox.draftEpoch) await store.adoptLegacy(legacy).catch(() => {});
+  return new composerMod.DraftJournal(store);
+}
+
+function rememberDraft() {
+  if (!journal || !captureComposer?.expanded || busy || composerSaving) return;
+  const draft = {
+    id:openCardId, title:captureComposer.title, body:captureComposer.body(),
+    tags:[...captureComposer.tags], autoTitle:composerAutoFolderTitle,
+    rows:captureComposer.rows.map(({file, path, kind, selected}) => ({file, path, kind, selected})),
+  };
+  if (!draft.id && !draft.title && !draft.body && !draft.tags.length && !draft.rows.length && !journal.lastKey) return;
+  journal.schedule(draft, JSON.stringify(draft, (key, value) => key === 'file' && value ? [value.name,value.size,value.lastModified] : value));
+  const current = journal;
+  void current.flush().catch(error => {
+    if (journal !== current || !captureComposer.expanded) return;
+    const conflict = error.code === 'DRAFT_CONFLICT';
+    offerRetry(conflict ? '另一分頁已變更草稿，重試會另存本頁內容。' : '草稿暫時無法保存，請確認瀏覽器有足夠空間。', async () => {
+      const next = conflict ? await openJournal(true) : current;
+      if (journal !== current) return;
+      journal = next;
+      rememberDraft();
+    });
+  });
+}
+
+async function resumeDraft() {
+  if (!globalThis.indexedDB || list?.state === 'trashed') return setBusy(false);
+  const next = await openJournal();
+  const draft = await next.load().catch(() => null);
+  setBusy(false);
+  if (list && !draft?.id) {
+    journal = next;
+    return;
+  }
+  if (draft) {
+    if (draft.id) {
+      if (!lightbox.current.assets.some(a => a.id === draft.id && a.state !== 'trashed')) {
+        journal = next;
+        const clear = () => next.remove().catch(() => offerRetry('無法清除失效的草稿。', clear));
+        await clear();
+        return;
+      }
+      openReader(draft.id);
+      editCard(currentCard());
+    } else openComposer(false);
+    captureComposer.title = draft.title;
+    captureComposer.setBody(draft.body);
+    captureComposer.tags = draft.tags;
+    composerAutoFolderTitle = draft.autoTitle;
+    captureComposer.rows = draft.rows.map(row => row.file
+      ? {...captureComposer.candidate(row.file, row.path), selected:row.selected}
+      : {...row, id:crypto.randomUUID()});
+    captureComposer.renderTags();
+    captureComposer.renderRows();
+    updateComposerUi();
+  }
+  journal = next;
+}
+
+async function initLightboxComposer() {
+  if (captureComposer) return;
+  composerMod = await import('./composer.bundle.mjs');
+  if (captureComposer) return;
+  mountCardReader();
+  captureComposer = composerMod.createCaptureComposer({
+    root: $('composer'),
+    fileInput: $('file-input'),
+    folderInput: $('folder-input'),
+    dropHint: $('drop-hint'),
+    texts: {
+      composerLabel: '新增資產',
+      openLabel: '新增資產…',
+      toolbarLabel: '新增資產工具列',
+      editorLabel: '資產內容',
+      editorPlaceholder: '新增資產…',
+      dropLabel: '放開以加入素材',
+    },
+    showImportStatus: false,
+    isActive: () => Boolean(lightbox?.current) && (!list || Boolean(openCardId)) && (!openCardId || currentCard()?.state !== 'trashed') && !reader.lightbox.active && $('entry-page').hidden && $('tag-menu').hidden,
+    isBusy: () => busy,
+    isAdding: () => composerSaving,
+    isLocked: () => busy || composerSaving,
+    isTagDisabled: () => busy || composerSaving,
+    canPaste: () => (busy || composerSaving)
+      ? {ok: false, message: '請等待目前操作完成，再貼上內容。'}
+      : {ok: true},
+    canDrop: () => !(busy || composerSaving),
+    getAvailableTags: () => lightbox?.current ? allLightboxCollections().map(c => c.name) : [],
+    sameTag: (a, b) => nameKey(a) === nameKey(b),
+    onNotice: msg => { $('status').textContent = msg; },
+    onStateChange: () => { updateComposerUi(); rememberDraft(); },
+    onOpenClick: () => openComposer(true),
+    onTitleInput: () => { composerAutoFolderTitle = false; },
+    onComplete: () => void closeComposer(),
+    onAddFiles: incoming => addDemoFiles(incoming),
+    onFolderPick: () => $('folder-input').click(),
+    onPasteFiles: ({files, payload}) => handleDemoPasteFiles(files, payload),
+    onPasteWebImages: ({payload}) => handleDemoWebContent(payload),
+    onPasteText: ({payload, event}) => handleDemoPasteText(payload, event),
+    onDropWeb: ({payload, files}) => files.length ? handleDemoPasteFiles(files, payload) : handleDemoWebContent(payload),
+    onDropFiles: transfer => handleDemoDropFiles(transfer),
+    onDropBlocked: () => { $('status').textContent = '請等待目前操作完成，再加入素材。'; },
+  });
+  $('folder-input').addEventListener('change', () => {
+    const path = $('folder-input').files[0]?.webkitRelativePath?.split('/')[0];
+    $('folder-input').value = '';
+    if (!path) {
+      $('status').textContent = '無法取得資料夾名稱（空資料夾或已取消）。';
+      return;
+    }
+    if (!captureComposer.expanded) openComposer(false);
+    if (!captureComposer.title.trim()) {
+      captureComposer.title = path;
+      composerAutoFolderTitle = true;
+    }
+    captureComposer.rows.push({id: crypto.randomUUID(), kind: 'folder', path, selected: true});
+    captureComposer.renderRows();
+    rememberDraft();
+    updateComposerUi();
+    $('status').textContent = `已加入資料夾「${path}」；關閉時保存。`;
+  });
+  updateComposerUi();
+}
+
+async function closeComposer() {
+  if (!captureComposer?.expanded || busy || composerSaving) return;
+  const selectedRows = captureComposer.rows.filter(r => r.selected && !r.error);
+  const rawTitle = captureComposer.title.trim();
+  const rawText = captureComposer.text().trim();
+  const title = composerAutoFolderTitle && !selectedRows.length && !rawText ? '' : rawTitle;
+  const body = rawText ? captureComposer.body().trim() : '';
+  const tags = [...captureComposer.tags];
+  if (!editorHome && !title && !body && !selectedRows.length) {
+    resetComposer();
+    return;
+  }
+  composerSaving = true;
+  updateComposerUi();
+  $('status').textContent = '正在整理素材並保存…';
+  let materials = [];
+  try {
+    materials = await prepareDemoMaterials(selectedRows);
+  } catch (error) {
+    composerSaving = false;
+    updateComposerUi();
+    offerRetry(error.message || '無法讀取素材，請確認檔案仍可開啟。', closeComposer);
+    return;
+  }
+  composerSaving = false;
+  if (editorHome) {
+    if (await saveCard(currentCard(), title, body, materials)) closeReader();
+    else offerRetry($('status').textContent, closeComposer);
+    return;
+  }
+  const saved = await changeLightbox('lightbox/add-asset', {title, body, tags, materials}, result => {
+    const label = result.title || plainBodyLine(body).slice(0, 20) || materials[0]?.name || '未命名';
+    return result.unsorted
+      ? `已新增資產「${label}」（尚未加 tag，已放入待歸類）。`
+      : `已新增資產「${label}」，已加入標籤：${result.tags.join('、')}。`;
+  });
+  if (saved) resetComposer();
+  else offerRetry($('status').textContent, closeComposer);
+}
+
+function resetLightboxOverlays() {
+  closeTagMenu({restoreFocus: false});
+  closeReader({restoreFocus: false});
+  resetComposer();
+  clearSelection();
+}
+
+function renderLightboxPicker() {
+  const boxes = lightbox.recent;
+  if (!boxes.length) {
+    $('vault-picker').replaceChildren(el('p', 'hint', '還沒有開過任何 Lightbox。用下方「新建 Lightbox」或「打開別的資料夾」。'));
+    updateOpenButton();
+    return;
+  }
+  const chosen = lightbox.current?.path || boxes[0].path;
+  $('vault-picker').replaceChildren(...boxes.map(box => {
+    const label = el('label', 'vault-choice');
+    const input = el('input');
+    input.type = 'radio';
+    input.name = 'lightbox';
+    input.value = box.path;
+    input.checked = box.path === chosen;
+    const body = el('span');
+    body.append(el('strong', '', box.name), el('small', '', `${box.tags} 個 tag · ${box.cards} 張卡`), el('small', 'vault-size', box.path));
+    label.append(input, body);
+    return label;
+  }));
+  updateOpenButton();
+}
+
+function renderLightboxNav() {
+  const current = lightbox.current;
+  const inside = Boolean(current) && $('entry-page').hidden;
+  for (const id of ['home-link', 'unsorted-link', 'archive-link', 'trash-link', 'add-tag']) $(id).hidden = !inside;
+  $('add-vault-form').hidden = true;
+  $('filter-bar').hidden = !inside || unsortedView;
+  const heading = $('vault-count').parentNode.firstChild;
+  if (!inside) {
+    heading.nodeValue = '最近開過的 Lightbox ';
+    $('vault-count').textContent = String(lightbox.recent.length);
+    $('vault-links').replaceChildren(...lightbox.recent.map(box => {
+      const link = el('a', '', box.name);
+      link.href = '#/home';
+      link.title = box.path;
+      link.append(el('span', '', `${box.cards} 張卡`));
+      link.onclick = event => {
+        event.preventDefault();
+        void openLightbox('lightbox/open', {path: box.path});
+      };
+      return link;
+    }));
+    return;
+  }
+  // A chosen tag or a search narrows the sidebar to the tags the cards on screen carry, counted on screen;
+  // chosen tags stay listed so they can be dropped.
+  const narrowed = !unsortedView && Boolean(tagFilter.length || searchText());
+  const onScreen = narrowed ? visibleCards() : [];
+  const ordinary = current.tags.filter(t => t.name !== '垃圾桶' && t.name !== '封存');
+  const shown = narrowed
+    ? ordinary.filter(tag => tagFilter.includes(tag.path) || onScreen.some(asset => tag.members.has(asset.id)))
+    : ordinary;
+  heading.nodeValue = 'Tag ';
+  $('vault-count').textContent = String(shown.length);
+  $('vault-links').replaceChildren(...shown.map(tag => {
+    const row = el('div', 'tag-row');
+    const toggle = el('button', 'tag-toggle', tag.name);
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', String(tagFilter.includes(tag.path)));
+    toggle.append(el('span', '', `${narrowed ? onScreen.filter(asset => tag.members.has(asset.id)).length : tag.count} 筆`));
+    toggle.onclick = () => toggleTag(tag.path);
+    const drop = el('button', 'tag-drop', '×');
+    drop.type = 'button';
+    drop.title = `從這個 Lightbox 拿掉「${tag.name}」（庫和卡都還在）`;
+    drop.setAttribute('aria-label', `拿掉 tag「${tag.name}」`);
+    drop.onclick = () => void changeLightbox('lightbox/unlayer', {collection: tag.path},
+      result => `已拿掉 tag「${result.name}」：${result.left} 張只帶這個 tag 的卡離開了這個 Lightbox；庫和卡都還在。`);
+    row.append(toggle, drop);
+    return row;
+  }));
+  $('filter-summary').textContent = tagFilter.length
+    ? `同時符合：${tagFilter.map(path => tagAt(path).name).join('、')}`
+    : '點 tag 篩選；再點一個＝同時符合';
+  $('clear-filters').hidden = !tagFilter.length;
+  $('unsorted-count').textContent = `${current.unsorted.size} 筆`;
+  for (const id of ['home-link', 'unsorted-link', 'archive-link', 'trash-link']) {
+    if (id === (list?.link || (unsortedView ? 'unsorted-link' : 'home-link'))) $(id).setAttribute('aria-current', 'page');
+    else $(id).removeAttribute('aria-current');
+  }
+}
+
+function renderLightboxCards() {
+  const query = searchText();
+  const all = lightboxCards();
+  const assets = visibleCards(query);
+  $('asset-count').textContent = query
+    ? `顯示 ${assets.length} / ${all.length} 筆資產`
+    : unsortedView
+      ? `${all.length} 筆待歸類`
+      : tagFilter.length
+        ? `${all.length} 筆同時符合 ${tagFilter.length} 個 tag`
+        : `${all.length} 筆資產 · ${lightbox.current.tags.length} 個 tag`;
+  $('empty-results').textContent = list ? list.label + '是空的。' : query
+    ? '沒有符合的資產。試試其他名稱或 tag。'
+    : tagFilter.length
+      ? '沒有同時符合這些 tag 的卡。按左側「清除」看回全部。'
+      : unsortedView ? '待歸類是空的。' : '這個 Lightbox 還沒有卡。點上方「新增資產…」建立卡片，或用左側「＋ 加 tag」把庫疊進來。';
+  $('empty-results').hidden = assets.length > 0;
+  $('assets').replaceChildren(...assets.map(asset => {
+    const primaryImg = firstImageMaterial(asset);
+    const hasArt = Boolean(primaryImg);
+    const materialCount = (asset.materials || []).length;
+    const card = el('article', `asset-card clickable${hasArt ? ' has-art' : ''}${selected.has(asset.id) ? ' selected' : ''}`);
+    card.dataset.assetId = asset.id;
+    card.tabIndex = 0;
+
+    const check = el('button', 'card-check');
+    check.type = 'button';
+    check.hidden = asset.state === 'trashed';
+    check.disabled = busy;
+    check.setAttribute('aria-pressed', String(selected.has(asset.id)));
+    check.setAttribute('aria-label', `選取 ${cardLabel(asset)}`);
+    check.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5 8.2 14.2 15.5 6.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    check.addEventListener('click', event => {
+      event.stopPropagation();
+      if (busy) return;
+      applyCardSelection(asset.id, {shift: event.shiftKey, fromCheck: true});
+    });
+
+    card.addEventListener('mousedown', event => {
+      if (event.shiftKey) event.preventDefault();
+    });
+    card.addEventListener('click', event => {
+      if (busy || event.target.closest('button,a,summary,details')) return;
+      if (event.shiftKey) {
+        event.preventDefault();
+        applyCardSelection(asset.id, {shift: true, fromCheck: false});
+        return;
+      }
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        applyCardSelection(asset.id, {shift: false, fromCheck: true});
+        return;
+      }
+      openReader(asset.id, card);
+    });
+    card.addEventListener('keydown', event => {
+      if (busy || event.target !== card) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openReader(asset.id, card);
+      }
+    });
+
+    const tags = tagsOf(asset);
+    const body = el('div', 'card-content');
+    const title = el('h2', '', asset.title || '');
+    if (!asset.title) title.hidden = true;
+    body.append(title);
+    if (!hasArt || !asset.title) {
+      const caption = el('div', asset.title ? 'card-caption' : 'card-caption card-caption-only');
+      renderBodyInto(caption, asset.body || '', {excerpt: true});
+      if (!asset.body) caption.hidden = true;
+      body.append(caption);
+    }
+    if (!hasArt && materialCount) {
+      body.append(el('p', 'material-count', `${materialCount} 份素材`));
+    }
+    const chips = el('div', 'chips');
+    for (const tag of tags) chips.append(el('span', 'chip', tag.name));
+    if (isUnsorted(asset)) chips.append(el('span', 'chip unsorted', '待歸類'));
+    body.append(
+      chips,
+      el('p', `source-badge${tags.length > 1 ? ' shared' : ''}`, isUnsorted(asset)
+        ? '這個 Lightbox 裡還沒有 tag · 待歸類'
+        : !tags.length ? '還沒有 tag'
+        : tags.length > 1 ? `屬於 ${tags.length} 個 tag · 原檔一份` : `屬於：${tags[0].name}`),
+    );
+    if (hasArt) {
+      card.append(cardArt(asset));
+      if (materialCount) card.append(el('span', 'cover-count', `${materialCount} 份素材`));
+    }
+    card.append(check, body);
+    return card;
+  }));
+}
+
+function renderLightboxWorkspace(focus = false) {
+  const current = lightbox.current;
+  $('entry-page').hidden = true;
+  $('workspace-page').hidden = false;
+  $('composer').hidden = false;
+  $('view-title').textContent = list?.label || (unsortedView ? '待歸類' : current.name);
+  $('view-kind').textContent = list || unsortedView ? `LIGHTBOX · ${current.name}` : tagFilter.length ? 'LIGHTBOX · 同時符合' : 'LIGHTBOX';
+  $('view-description').textContent = list ? '點開卡片即可還原至首頁。' : unsortedView
+    ? '這個 Lightbox 裡還沒有 tag 的卡。點開卡片加標籤，或勾選多張後用上方工具列加上標籤，卡就會離開待歸類。'
+    : tagFilter.length
+      ? `只顯示同時有${tagFilter.map(path => `「${tagAt(path).name}」`).join('')}的卡。左側只留這些卡帶的 tag；按「清除」看回全部。`
+      : current.tags.length
+        ? `疊了 ${current.tags.length} 個 tag（庫）的卡，加上這個 Lightbox 的待歸類。點左側 tag 篩選，再點一個＝同時符合。`
+        : '這個 Lightbox 還沒有 tag。點上方「新增資產…」建立卡片，或用左側「＋ 加 tag」把庫疊進來。';
+  if (list && !editorHome) $('composer').hidden = true;
+  $('back-stage').hidden = !unsortedView && !list;
+  $('remove-vault').hidden = true;
+  const rows = current.tags.reduce((sum, tag) => sum + tag.count, 0);
+  $('identity-summary').textContent = unsortedView
+    ? `待歸類有 ${current.unsorted.size} 張卡；它們只在這個 Lightbox 裡，這裡沒有任何 tag。`
+    : `${rows} 筆 tag 成員列＋${current.unsorted.size} 張待歸類 → ${current.activeCount} 個資產身分。相同 ID 合併為一張卡；原檔仍一份。`;
+  pruneSelection();
+  renderLightboxNav();
+  renderLightboxCards();
+  syncSelectionUi();
+  captureComposer?.renderTags();
+  if (editorHome) renderReaderTags(currentCard(), $('asset-tags'));
+  else if (openCardId) reader.render(currentCard(), true, {keepViewer:true, live:true});
+  if (openCardId) refreshHistory();
+  if (tagMenu) renderTagMenu();
+  updateControls();
+  if (focus) $('view-title').focus();
+}
+
+function toggleTag(path) {
+  tagFilter = tagFilter.includes(path) ? tagFilter.filter(p => p !== path) : [...tagFilter, path];
+  closeTagMenu({restoreFocus: false});
+  closeReader({restoreFocus: false});
+  clearSelection();
+  // The filter belongs to the Lightbox home; from 待歸類 a tag goes there.
+  if (list || unsortedView) location.hash = '#/home';
+  else renderLightboxWorkspace();
+}
+
+function runPendingRoute() {
+  if (!pendingRoute) return;
+  const nextFocus = pendingFocus;
+  pendingRoute = pendingFocus = false;
+  void route(nextFocus);
+}
+
+async function routeLightbox(hash, revision, focus) {
+  journal = null;
+  resetLightboxOverlays();
+  list = lists[hash];
+  unsortedView = hash === '#/unsorted';
+  const path = lightbox.current?.path || lightbox.recent[0]?.path;
+  if ((hash !== '#/home' && !unsortedView && !list) || !path) {
+    if (hash !== '#/open') {
+      location.hash = '#/open';
+      return;
+    }
+    tagFilter = [];
+    $('composer').hidden = true;
+    $('entry-page').hidden = false;
+    $('workspace-page').hidden = true;
+    renderLightboxPicker();
+    renderLightboxNav();
+    syncSelectionUi();
+    updateControls();
+    document.title = '開啟 Lightbox · Chet — Zafkiel';
+    if (focus) $('entry-title').focus();
+    return;
+  }
+  if (list || unsortedView) tagFilter = [];
+  setBusy(true);
+  $('status').textContent = '正在讀取…';
+  try {
+    await post('lightbox/open', {path});
+    if (revision !== requestId) return;
+    renderLightboxWorkspace(focus);
+    $('status').textContent = flash;
+    await resumeDraft();
+    document.title = `${$('view-title').textContent} · Chet — Zafkiel`;
+  } catch (error) {
+    $('composer').hidden = true;
+    $('entry-page').hidden = false;
+    $('workspace-page').hidden = true;
+    renderLightboxPicker();
+    renderLightboxNav();
+    syncSelectionUi();
+    $('status').textContent = error.message;
+  } finally {
+    flash = '';
+    setBusy(false);
+    runPendingRoute();
+  }
+}
+
+// Open a recent Lightbox, a folder, or a new one, then show it at #/home.
+async function openLightbox(action, data) {
+  if (busy) return;
+  setBusy(true);
+  $('status').textContent = '正在開啟 Lightbox…';
+  try {
+    const result = await post(action, data);
+    flash = result.created ? `已新建 Lightbox「${lightbox.current.name}」。用左側「加 tag」把庫疊進來。` : '';
+    $('existing-path').value = '';
+    $('new-lightbox-name').value = '';
+    pendingRoute = pendingFocus = false;
+    setBusy(false);
+    if (location.hash === '#/home') void route(true);
+    else location.hash = '#/home';
+  } catch (error) {
+    $('status').textContent = error.message;
+    setBusy(false);
+    runPendingRoute();
+  }
+}
+
+// One change to the open Lightbox. Its answer carries the whole Lightbox, so the page re-renders from it.
+async function changeLightbox(action, data, describe, {keepSelection = false, closeOnSave = false, retryAction} = {}) {
+  if (busy) return false;
+  setBusy(true);
+  $('status').textContent = '正在保存…';
+  let message, saved = false;
+  try {
+    message = describe(await post(action, {lightbox: lightbox.current.path, ...data}));
+    if (!keepSelection) {
+      selected.clear();
+      selectionAnchor = null;
+    }
+    if (closeOnSave) closeReader();
+    saved = true;
+  } catch (error) {
+    message = error.message;
+  }
+  setBusy(false);
+  renderLightboxWorkspace();
+  if (saved) retry.hidden = true;
+  $('status').textContent = message;
+  if (!saved) offerRetry(message, retryAction || (async () => {
+    await changeLightbox(action, data, describe, {keepSelection, closeOnSave});
+  }));
+  runPendingRoute();
+  return saved;
+}
+
+$('home-link').addEventListener('click', () => {
+  if (lightbox?.current) $('clear-filters').click();
 });
 
-$('open-vault').onsubmit=event=>{event.preventDefault();location.hash=ALL;};
-$('home-link').onclick=event=>{event.preventDefault();navigate({directory:false,filters:[],query:'',id:null});};
-$('reset-view').onclick=()=>navigate({directory:false,filters:[],query:'',id:null});
-$('show-tags').onclick=()=>{navigate({directory:true,id:null});$('directory-title').focus();};
-$('search').oninput=()=>{amount=PAGE;navigate({directory:false,query:$('search').value,id:null},{replace:!directory});};
-$('sort').onchange=()=>{amount=PAGE;render();};
-$('more-assets').onclick=()=>{amount+=PAGE;render();};
-$('add-to-tag').onclick=()=>{
-  manager=true;selectedTag=filters.size===1?[...filters][0]:'';
-  pickAmount=PAGE;$('candidate-query').value='';$('manager-status').textContent='';
-  renderManager();renderMembershipBusy();$('manage-tag').focus();
-};
-$('manage-tag').onchange=event=>{selectedTag=event.target.value;pickAmount=PAGE;renderManager();renderMembershipBusy();};
-$('candidate-query').oninput=()=>{pickAmount=PAGE;renderManager();renderMembershipBusy();};
-$('more-candidates').onclick=()=>{pickAmount+=PAGE;renderManager();renderMembershipBusy();};
-$('close-manager').onclick=()=>{manager=false;renderManager();$('add-to-tag').focus();};
-$('close-asset').onclick=closeReader;
-$('reader-tag-query').oninput=()=>{
-  const asset=assets.get($('asset-page').dataset.assetId);
-  if(asset)renderTagChoices(asset);
-};
-$('create-empty').onclick=()=>{
-  if(!snapshot||busy)return;
-  $('create-form').reset();$('name-error').textContent='';$('new-tag-dialog').showModal();$('collection-name').focus();
-};
-$('cancel-tag').onclick=()=>$('new-tag-dialog').close();
-$('create-form').onsubmit=event=>{
-  event.preventDefault();
-  void run(async()=>{
-    const result=await mutate('tag',{name:$('collection-name').value});
-    $('new-tag-dialog').close();await read();filterTag(result.tag,true);$('view-title').focus();
-  },error=>{($('new-tag-dialog').open?$('name-error'):$('membership-status')).textContent=error.message;});
-};
-function renderDraftTags() {
-  $('note-title').readOnly=$('note-body').readOnly=!!pendingNote;
-  if(!draftTags)return;
-  $('note-tags').innerHTML=draftTags.map(id=>`<button type="button" class="tag-chip" data-draft-remove="${id}" aria-label="移除記事 tag ${esc(name(id))}">${esc(name(id))} ×</button>`).join('');
-  const choices=[...tags.values()].filter(tag=>tag.available&&!draftTags.includes(tag.id));
-  $('note-add-tag').innerHTML='<option value="">＋ 加入 tag</option>'+choices.map(tag=>
-    `<option value="${tag.id}">${esc(tag.name)}</option>`).join('');
-  $('note-add-tag').hidden=!choices.length||!!pendingNote;
-  for(const button of $('note-tags').querySelectorAll('button'))button.disabled=!!pendingNote;
-}
-function storeDraft() {
-  if(!draftTags)return;
-  try {
-    sessionStorage.setItem(draftKey,JSON.stringify({title:$('note-title').value,
-      body:$('note-body').value,tags:draftTags,pendingNote}));
-    draftStored=true;
-  } catch {draftStored=false;}
-}
-function showNote(open) {
-  if(!snapshot||busy)return;
-  if(open&&directory)navigate({directory:false,id:null});
-  if(open&&!draftTags){draftTags=[...filters];storeDraft();}
-  renderDraftTags();
-  $('open').hidden=open;$('open').setAttribute('aria-expanded',String(open));$('expanded').hidden=!open;
-  (open?$('note-title'):$('open')).focus();
-}
-function finishNote() {
-  pendingNote=undefined;draftTags=undefined;draftStored=true;
-  renderDraftTags();
-  try {sessionStorage.removeItem(draftKey);} catch {}
-  $('expanded').reset();$('expanded').hidden=true;$('open').hidden=false;
-  $('open').setAttribute('aria-expanded','false');$('note-status').textContent='';
-  $('note-recheck').hidden=true;$('complete').disabled=false;$('open').focus();
-}
-$('open').onclick=$('new').onclick=()=>showNote(true);
-$('cancel-note').onclick=()=>{if(!busy)finishNote();};
-$('expanded').oninput=storeDraft;
-$('note-title').onkeydown=event=>{
-  if(event.key==='Enter'&&!event.isComposing){event.preventDefault();$('note-body').focus();}
-};
-$('note-add-tag').onchange=event=>{
-  if(!event.target.value||pendingNote)return;
-  draftTags.push(event.target.value);renderDraftTags();storeDraft();
-};
-$('note-tags').onclick=event=>{
-  const id=event.target.closest('button')?.dataset.draftRemove;
-  if(!id||pendingNote)return;
-  draftTags=draftTags.filter(tag=>tag!==id);renderDraftTags();storeDraft();
-  ($('note-add-tag').hidden?$('note-body'):$('note-add-tag')).focus();
-};
-$('expanded').onsubmit=event=>{
-  event.preventDefault();
-  if(!snapshot||pendingNote)return;
-  const noteTitle=$('note-title').value, body=$('note-body').value;
-  const noteTags=[...draftTags];
-  if(!noteTitle.trim()&&!body.trim()){finishNote();return;}
-  void run(async()=>{
-    pendingNote={title:noteTitle,body,tags:noteTags};
-    $('complete').disabled=true;renderDraftTags();storeDraft();
-    await mutate('note',{title:noteTitle,body,tags:noteTags});
-    rememberTags(noteTags);
-    finishNote();status('已保存至工作庫。');await read();
-  },error=>{
-    if($('expanded').hidden){status('已保存，請重新整理頁面。');return;}
-    $('note-status').textContent=error.message;
-    if(['unknown','saved-unverified'].includes(error.phase)){
-      pendingNote={id:error.assetId,title:noteTitle,body,tags:noteTags};
-      $('complete').disabled=true;$('note-recheck').hidden=false;
-      $('note-status').textContent+=' 保存結果未確認，請先核對。';
-    }else{pendingNote=undefined;$('complete').disabled=false;}
-    renderDraftTags();storeDraft();
-  });
-};
-$('note-recheck').onclick=()=>void run(async()=>{
-  await read();
-  const pending=pendingNote;
-  if(pending?.id&&assets.has(pending.id)){
-    const {asset,issues}=await request('asset',{id:pending.id});
-    if(!issues.length&&asset.title===pending.title&&asset.body===pending.body&&
-       asset.tags.length===pending.tags.length&&pending.tags.every(id=>asset.tags.includes(id))){
-      finishNote();status('已重新核對這筆記事和全部 tag。');return;
-    }
-  }
-  $('note-status').textContent='仍無法確認這次發布，請勿直接重送。';
-},error=>{$('note-status').textContent=error.message;});
-window.addEventListener('hashchange',changeRoute);
-window.addEventListener('beforeunload',event=>{
-  if(importing||!draftStored||(pendingNote&&$('note-recheck').hidden)){event.preventDefault();event.returnValue='';}
+$('clear-filters').addEventListener('click', () => {
+  tagFilter = [];
+  closeTagMenu({restoreFocus: false});
+  clearSelection();
+  renderLightboxWorkspace();
 });
-try {
-  const info=await request('bootstrap');
-  token=info.token;
-  recentKey='chet:recent-tags:'+info.workspace;
-  draftKey='chet:draft:'+info.workspace;
-  try {
-    const saved=JSON.parse(localStorage.getItem(recentKey));
-    if(Array.isArray(saved))recentTags=saved.filter(id=>typeof id==='string').slice(0,RECENT_LIMIT);
-  } catch {}
-  try {
-    const restored=JSON.parse(sessionStorage.getItem(draftKey));
-    if(restored){
-      draftTags=restored.tags;pendingNote=restored.pendingNote;
-      $('note-title').value=restored.title;$('note-body').value=restored.body;
-      $('open').hidden=true;$('open').setAttribute('aria-expanded','true');$('expanded').hidden=false;
-      $('note-status').textContent=pendingNote?'上次保存結果未確認，請先核對。':'已恢復未儲存的記事。';
-      $('complete').disabled=!!pendingNote;$('note-recheck').hidden=!pendingNote;
-    }
-  } catch {}
-  $('work-name').textContent=info.workspace;
-  $('work-selection').textContent='目前選取：'+info.workspace;
-  if(demoMode){
-    document.documentElement.dataset.chetMode='demo';
-    const intro=document.querySelector('#open-vault .form-intro');
-    if(intro)intro.textContent='Chet · 示範模式（與原型同一份 UI）';
-    $('open-import').hidden=true;
+$('add-tag').addEventListener('click', () => openTagMenu('layer', $('add-tag')));
+$('selection-exit').addEventListener('click', clearSelection);
+$('bulk-tag').addEventListener('click', () => openTagMenu('bulk', $('bulk-tag')));
+$('bulk-trash').addEventListener('click', () => {
+  if (busy || !lightbox?.current) return;
+  const members = visibleCardOrder().filter(id => selected.has(id));
+  if (!members.length) return;
+  closeTagMenu({restoreFocus: false});
+  const trash = allLightboxCollections().find(c => c.trash);
+  const payload = trash ? {collection: trash.path, members} : {name: '垃圾桶', members};
+  void changeLightbox('lightbox/tag', payload, result => (result.added > 0
+    ? `已將 ${result.added} 筆丟進「${result.name}」（垃圾桶是一般 tag，原檔仍在）。`
+    : `所選資產已在「${result.name}」中。`)
+    + (result.layered ? `「${result.name}」原本不在這個 Lightbox，已一起疊進來。` : ''));
+});
+$('tag-menu-input').addEventListener('input', renderTagMenu);
+$('tag-menu-input').addEventListener('keydown', async event => {
+  if (event.key !== 'Enter' || event.isComposing || busy || !tagMenu || !lightbox?.current) return;
+  event.preventDefault();
+  const raw = $('tag-menu-input').value.trim();
+  if (!raw) return;
+  if (tagMenu.mode === 'layer') {
+    const exactOther = lightbox.current.others.find(c => nameKey(c.name) === nameKey(raw));
+    if (exactOther) return void submitLayerByPath(exactOther.path);
+    if (lightbox.current.tags.some(t => nameKey(t.name) === nameKey(raw))) return;
+    return void submitLayerByName(raw);
   }
-  changeRoute();
-} catch(error) {$('launch-status').textContent=error.message;}
+  if (tagMenu.mode === 'card') {
+    const asset = lightbox.current.assets.find(a => a.id === tagMenu.assetId);
+    if (!asset) return;
+    const exact = allLightboxCollections().find(c => nameKey(c.name) === nameKey(raw));
+    const saved = await changeReaderTag(asset, exact?.name || raw, exact?.path);
+    if (saved && tagMenu?.mode === 'card') {
+      $('tag-menu-input').value = '';
+      renderTagMenu();
+      $('tag-menu-input').focus();
+    }
+    return;
+  }
+  if (tagMenu.mode === 'bulk') {
+    const ids = visibleCardOrder().filter(id => selected.has(id));
+    if (!ids.length) return;
+    const exact = allLightboxCollections().find(c => nameKey(c.name) === nameKey(raw));
+    const payload = exact ? {collection: exact.path, members: ids} : {name: raw, members: ids};
+    const saved = await changeLightbox('lightbox/tag', payload, describeTagAdd, {keepSelection: true});
+    if (saved && tagMenu?.mode === 'bulk') {
+      $('tag-menu-input').value = '';
+      renderTagMenu();
+      $('tag-menu-input').focus();
+    }
+    return;
+  }
+});
+window.addEventListener('resize', positionTagMenu);
+document.addEventListener('keydown', event => {
+  if ((!lightbox && !openCardId) || reader?.lightbox.active || event.isComposing || busy || composerSaving) return;
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && captureComposer?.expanded && $('entry-page').hidden) {
+    event.preventDefault();
+    void closeComposer();
+    return;
+  }
+  if (canChange() && !tagMenu && (event.ctrlKey || event.metaKey) && ['z','y'].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    void photoHistory.run(event.shiftKey || event.key.toLowerCase()==='y' ? 'redo' : 'undo');
+    return;
+  }
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  if (tagMenu) {
+    event.preventDefault();
+    closeTagMenu();
+  } else if (openCardId && !captureComposer.hasOpenPopover()) {
+    event.preventDefault();
+    finishReader();
+  } else if (captureComposer?.expanded) {
+    if (captureComposer.hasOpenPopover()) {
+      if (!event.target.closest?.('#attachment-menu, #more-menu')) {
+        event.preventDefault();
+        document.dispatchEvent(new Event('close-popovers'));
+      }
+      return;
+    }
+    event.preventDefault();
+    void closeComposer();
+  } else if (selected.size > 0 && $('entry-page').hidden) {
+    event.preventDefault();
+    clearSelection();
+  }
+});
+$('new-lightbox-name').addEventListener('input', updateControls);
+$('new-lightbox-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = $('new-lightbox-name').value.trim();
+  if (name) void openLightbox('lightbox/create', {name});
+});
+
+$('vault-picker').addEventListener('change', updateOpenButton);
+$('open-form').addEventListener('submit', event => {
+  event.preventDefault();
+  updateOpenButton();
+  if ($('open-submit').disabled) return;
+  const checked = [...$('vault-picker').querySelectorAll('input:checked')].map(input => input.value);
+  if (!checked.length || checked.length > maxSources) return;
+  if (lightbox) return void openLightbox('lightbox/open', {path: checked[0]});
+  const order = availableVaults().map(v => v.path);
+  paths = [
+    ...order.filter(p => checked.some(c => samePath(c, p))),
+    ...checked.filter(c => !order.some(p => samePath(p, c))),
+  ];
+  remember();
+  $('status').textContent = '';
+  if (location.hash === '#/home') void route(true);
+  else location.hash = '#/home';
+});
+$('existing-path').addEventListener('input', updateControls);
+$('existing-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if ($('existing-submit').disabled) return;
+  const folder = $('existing-path').value.trim();
+  if (!folder) return;
+  if (lightbox) return void openLightbox('lightbox/open-folder', {path: folder});
+  setBusy(true);
+  $('status').textContent = '正在讀取…';
+  try {
+    const result = await post('open', {path: folder});
+    if (Array.isArray(result.discovered)) {
+      for (const vault of result.discovered) {
+        removedPaths = removedPaths.filter(p => !samePath(p, vault.path));
+        if (!discoveredVaults.some(p => samePath(p, vault.path))) discoveredVaults = [...discoveredVaults, vault.path];
+        noteVault(vault.path, vault);
+      }
+      if (result.root && !destination && !samples?.parent) {
+        destination = result.root;
+        $('destination').value = destination;
+      }
+      remember();
+      renderPicker();
+      renderNav();
+      updateControls();
+      $('existing-path').value = '';
+      $('status').textContent = `已加入 ${result.discovered.length} 個資產庫；確認勾選後點「套用開啟狀態」。`;
+      return;
+    }
+    prefetchedCollection = {folder, result};
+    $('existing-path').value = '';
+    const targetHash = '#/library/' + encodeURIComponent(folder);
+    pendingRoute = false;
+    pendingFocus = false;
+    setBusy(false);
+    if (location.hash === targetHash) void route(true);
+    else location.hash = targetHash;
+    return;
+  } catch (error) {
+    if (error.code === 'NOT_CLASSIFICATION') {
+      registerSource(folder);
+      $('existing-path').value = '';
+      $('status').textContent = `已將來源庫「${folderName(folder)}」加入上方清單；確認勾選後點「套用開啟狀態」。`;
+    } else {
+      $('status').textContent = error.message;
+    }
+  } finally {
+    if (busy) setBusy(false);
+    if (pendingRoute) {
+      const nextFocus = pendingFocus;
+      pendingRoute = false;
+      pendingFocus = false;
+      void route(nextFocus);
+    }
+  }
+});
+$('vault-input').addEventListener('input', updateControls);
+$('destination').addEventListener('input', () => {
+  destination = $('destination').value.trim();
+  remember();
+  updateControls();
+});
+$('clear-selection').addEventListener('click', () => {
+  selected.clear();
+  renderCards();
+  updateControls();
+});
+$('search').addEventListener('input', () => {
+  if (lightbox?.current) {
+    pruneSelection();
+    renderLightboxNav();
+    renderLightboxCards();
+    syncSelectionUi();
+    if (tagMenu?.mode === 'bulk') {
+      if (selected.size) renderTagMenu();
+      else closeTagMenu({restoreFocus: false});
+    }
+    return;
+  }
+  renderCards();
+});
+$('remove-vault').addEventListener('click', async () => {
+  const removed = collection || sourceView || vaultView;
+  if (!removed || busy) return;
+  setBusy(true);
+  $('status').textContent = '正在移除資產庫…';
+  try {
+    await post('remove', {path: removed.path, knownPaths: availableVaults().map(v => v.path)});
+    vaultInfo.delete(pathKey(removed.path));
+    discoveredVaults = discoveredVaults.filter(p => !samePath(p, removed.path));
+    if (samples?.sources) {
+      samples = {
+        ...samples,
+        sources: samples.sources.filter(p => !samePath(p, removed.path)),
+        vaults: (samples.vaults || []).filter(v => !samePath(v.path, removed.path)),
+      };
+    }
+    if (!removedPaths.some(p => samePath(p, removed.path))) {
+      removedPaths = [...removedPaths, removed.path].slice(-64);
+    }
+    recent = recent.filter(p => !samePath(p, removed.path));
+    paths = paths.filter(p => !samePath(p, removed.path));
+    knownSources = knownSources.filter(p => !samePath(p, removed.path));
+    if (!paths.length) stage = null;
+    collection = null;
+    sourceView = null;
+    vaultView = null;
+    remember();
+    if (!paths.length && availableVaults().length) await syncKnownMemberships(requestId);
+    $('status').textContent = `已移除資產庫「${removed.name}」。資產與原檔仍在。`;
+    const targetHash = paths.length ? '#/home' : '#/open';
+    pendingRoute = false;
+    pendingFocus = false;
+    setBusy(false);
+    if (location.hash === targetHash) void route(true);
+    else location.hash = targetHash;
+    return;
+  } catch (error) {
+    $('status').textContent = error.message;
+  } finally {
+    if (busy) setBusy(false);
+    if (pendingRoute) {
+      const nextFocus = pendingFocus;
+      pendingRoute = false;
+      pendingFocus = false;
+      void route(nextFocus);
+    }
+  }
+});
+$('reset').addEventListener('click', async () => {
+  if (busy || !syntheticMode || !token) return;
+  setBusy(true);
+  $('status').textContent = '正在重設合成示範…';
+  try {
+    const result = await post('reset', {paths: availableVaults().map(v => v.path)});
+    samples = result.samples;
+    syntheticMode = Boolean(result.synthetic);
+    selected.clear();
+    vaultInfo.clear();
+    stage = null;
+    collection = null;
+    sourceView = null;
+    vaultView = null;
+    prefetchedCollection = null;
+    paths = [];
+    knownSources = [];
+    recent = [];
+    removedPaths = [];
+    destination = samples?.parent || '';
+    $('destination').value = destination;
+    $('destination-wrap').hidden = Boolean(samples?.parent);
+    for (const vault of samples?.vaults || []) noteVault(vault.path, vault);
+    try { localStorage.removeItem(historyKey); } catch { /* ignore */ }
+    remember();
+    $('status').textContent = '已重設合成示範。';
+    pendingRoute = false;
+    pendingFocus = false;
+    setBusy(false);
+    if (location.hash === '#/open') void route(true);
+    else location.hash = '#/open';
+    return;
+  } catch (error) {
+    $('status').textContent = error.message;
+  } finally {
+    if (busy) setBusy(false);
+    if (pendingRoute) {
+      const nextFocus = pendingFocus;
+      pendingRoute = false;
+      pendingFocus = false;
+      void route(nextFocus);
+    }
+  }
+});
+$('add-vault-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  updateControls();
+  if ($('add-vault').disabled) return;
+  const name = $('vault-input').value.trim();
+  const parent = $('destination').value.trim() || destination;
+  const existingTarget = findVaultByName(name);
+  const memberIds = selectedMemberIds();
+  if (!memberIds.length) return;
+  setBusy(true);
+  $('status').textContent = '正在保存資產庫…';
+  $('vault-error').textContent = '';
+  let focusTarget = null;
+  try {
+    if (existingTarget) {
+      const payload = {sources: paths, revision: stage.revision, members: memberIds, target: existingTarget.path};
+      const result = await post('add', payload);
+      noteVault(existingTarget.path, result);
+      if (result.path && !samePath(result.path, existingTarget.path)) noteVault(result.path, result);
+      if (result.added > 0 && paths.some(p => samePath(p, existingTarget.path))) {
+        try {
+          stage = await readStage(paths);
+        } catch {
+          // Keep membership update even if Stage refresh fails.
+        }
+      }
+      selected.clear();
+      $('vault-input').value = '';
+      renderWorkspace();
+      $('status').textContent = result.added > 0
+        ? `已將 ${result.added} 筆加入「${result.name}」。`
+        : `所選資產已在「${result.name}」中。`;
+      focusTarget = $('vault-input');
+    } else {
+      const payload = {sources: paths, revision: stage.revision, members: memberIds, name, parent};
+      const result = await post('create', payload);
+      removedPaths = removedPaths.filter(p => !samePath(p, result.path));
+      noteVault(result.path, {...result, memberIds: result.memberIds || payload.members});
+      recent = [...recent.filter(p => !samePath(p, result.path)), result.path].slice(-maxSources);
+      if (!paths.some(p => samePath(p, result.path)) && paths.length < maxSources) {
+        const nextPaths = [...paths, result.path];
+        try {
+          stage = await readStage(nextPaths);
+          paths = nextPaths;
+        } catch {
+          // Keep created vault in recent/picker even if Stage refresh fails.
+        }
+      }
+      remember();
+      selected.clear();
+      $('vault-input').value = '';
+      renderWorkspace();
+      $('status').textContent = `已建立資產庫「${result.name}」並加入 ${result.members} 筆（未複製原檔）。`;
+      focusTarget = $('vault-input');
+    }
+  } catch (error) {
+    if (error.code === 'DESTINATION_EXISTS') {
+      $('status').textContent = '目的庫名已存在。請換一個尚未使用的名稱。';
+    } else {
+      $('status').textContent = error.message;
+    }
+    if (['STALE_STAGE', 'DATABASE_CHANGED', 'UNAVAILABLE_SELECTION'].includes(error.code)) {
+      selected.clear();
+      stage = null;
+      renderCards();
+    }
+  } finally {
+    setBusy(false);
+    focusTarget?.focus();
+    if (pendingRoute) {
+      const nextFocus = pendingFocus;
+      pendingRoute = false;
+      pendingFocus = false;
+      void route(nextFocus);
+    }
+  }
+});
+document.addEventListener('click', event => {
+  if (busy) {
+    if (event.target.closest('a[href^="#/"]')) {
+      event.preventDefault();
+      $('status').textContent = '請等待目前操作完成。';
+    }
+    return;
+  }
+  if (!lightbox) return;
+  if (tagMenu && !$('tag-menu').contains(event.target) && !tagMenu.anchor.contains(event.target)) {
+    closeTagMenu({restoreFocus: false});
+    if (event.target.closest('#complete, #close-asset, #selection-exit, #bulk-trash')) return;
+    if ($('composer').contains(event.target) || reader.sheet.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (openCardId) return;
+  if (captureComposer?.expanded && !$('composer').contains(event.target) && !event.target.closest('#file-input, #folder-input, #status, #retry')) {
+    if (hasComposerContent()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    void closeComposer();
+  }
+}, true);
+window.addEventListener('hashchange', () => {
+  $('status').textContent = '';
+  void route(true);
+});
+
+renderPicker();
+renderNav();
+try {
+  if (document.documentElement.dataset.chetMode === 'demo' || new URLSearchParams(location.search).get('mode') === 'demo') {
+    const {createDemoBackend} = await import('./demo-backend.mjs');
+    window.fetch = createDemoBackend(localStorage);
+  }
+  const response = await fetch('/api/chet/bootstrap');
+  if (!response.ok) throw Error('無法連接本機服務');
+  const boot = await response.json();
+  token = boot.token;
+  samples = boot.samples;
+  syntheticMode = Boolean(boot.synthetic);
+  prototypeMode = boot.prototype !== false && boot.mode !== 'vault';
+  noteLightbox(boot);
+  if (lightbox) {
+    useLightboxWording();
+    await initLightboxComposer();
+  }
+  if (boot.mode === 'demo') {
+    document.querySelector('.demo-badge').textContent = 'Chet · demo（合成資料，只在瀏覽器）';
+    document.querySelector('.demo-note').textContent = '路徑只在資產上；移庫只丟名單，不刪資產／檔案。本頁是 demo：合成資料只在瀏覽器裡，不讀寫硬碟。';
+    document.querySelector('.sidebar-foot p').textContent = 'demo · 合成資料只在瀏覽器';
+  }
+  if (syntheticMode && samples?.root && savedSyntheticRoot && !samePath(savedSyntheticRoot, samples.root)) {
+    paths = [];
+    knownSources = [];
+    recent = [];
+    removedPaths = [];
+    discoveredVaults = [];
+    remember();
+  }
+  for (const vault of samples?.vaults || []) noteVault(vault.path, vault);
+  // Keep localStorage discoveries across bootstrap; merge server-known vaults in.
+  discoveredVaults = discoveredVaults.filter(p => !removedPaths.some(r => samePath(r, p)));
+  for (const vault of boot.vaults || []) {
+    if (!vault?.path) continue;
+    removedPaths = removedPaths.filter(p => !samePath(p, vault.path));
+    if (!discoveredVaults.some(p => samePath(p, vault.path))) discoveredVaults.push(vault.path);
+    noteVault(vault.path, vault);
+  }
+  remember();
+  if (!prototypeMode) {
+    const badge = document.querySelector('.demo-badge');
+    if (badge) badge.textContent = 'Chet · 資產庫與 Stage';
+    $('search').placeholder = '搜尋標籤（庫名）';
+    $('empty-results').textContent = '沒有符合的資產。請試試其他標籤（庫名）。';
+  }
+  if (samples?.parent) {
+    destination = samples.parent;
+    $('destination').value = samples.parent;
+    $('destination-wrap').hidden = true;
+  } else {
+    if (!destination && typeof boot.parent === 'string' && boot.parent) destination = boot.parent;
+    if (destination) $('destination').value = destination;
+    $('destination-wrap').hidden = false;
+  }
+  $('status').textContent = '';
+  if (discoveredVaults.length) await syncKnownMemberships(requestId);
+  renderPicker();
+  updateControls();
+  await route();
+} catch (error) {
+  $('status').textContent = error.message;
+}
