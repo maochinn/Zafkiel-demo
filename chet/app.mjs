@@ -393,7 +393,7 @@ function renderNav() {
 
 function firstImageMaterial(asset) {
   return asset.materials?.[asset.coverIndex] || (asset.materials || []).find(m => lightbox
-    ? m?.kind === 'image' && m.url : m?.locator && imageExtRe.test(m.locator)) || null;
+    ? m?.kind === 'image' && (m.url || m.locator) : m?.locator && imageExtRe.test(m.locator)) || null;
 }
 
 function fallbackArt() {
@@ -401,7 +401,7 @@ function fallbackArt() {
 }
 
 function materialUrl(asset, material) {
-  if (lightbox) return material.url || '';
+  if (lightbox && (material.url || material.kind !== 'image')) return material.url || '';
   if (!token || typeof material.locator !== 'string' || !material.locator.trim()) return '';
   return `/api/chet/material?asset=${encodeURIComponent(asset.id)}&path=${encodeURIComponent(material.locator)}&token=${encodeURIComponent(token)}`;
 }
@@ -1241,7 +1241,14 @@ function mountCardReader() {
       const restoring = state === 'active';
       if (!asset || asset.id !== id || (asset.state === 'trashed' && !restoring)) return;
       const name = (restoring ? asset.state : state) === 'trashed' ? '垃圾桶' : '封存';
-      const payload = restoring ? {collection: tagsOf(asset).find(t => t.name === name).path} : {name};
+      if (restoring && name === '封存' && asset.archived) {
+        await changeLightbox('lightbox/unarchive', {members: [id]},
+          () => '已更新資產狀態。', {closeOnSave: true});
+        return;
+      }
+      const tag = restoring ? tagsOf(asset).find(t => t.name === name) : null;
+      if (restoring && !tag) return;
+      const payload = restoring ? {collection: tag.path} : {name};
       await changeLightbox(restoring ? 'lightbox/untag' : 'lightbox/tag', {...payload, members: [id]},
         () => '已更新資產狀態。', {closeOnSave: true});
     } : null,
@@ -1276,7 +1283,7 @@ function mountCardReader() {
         const material = asset?.materials[item.index];
         if (!material || item.owner !== asset || item.previewKind !== 'image' || !item.url) return false;
         if (lightbox && (material.kind !== 'image' || item.material.kind !== 'image' ||
-          !/^(data:image\/|blob:)/.test(item.url))) return false;
+          !/^(data:image\/|blob:|\/api\/chet\/material\?)/.test(item.url))) return false;
         return item.url === materialUrl(asset, material);
       },
       onLeaveItem() {
