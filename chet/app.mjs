@@ -6,6 +6,10 @@ const historyKey = 'zafkiel.chet.prototype.paths.v2';
 const maxSources = 12;
 const imageExtRe = /\.(svg|png|jpe?g|webp|gif|avif)$/i;
 const selected = new Set();
+// Media URLs this browser could not show. They stay in words until the page reloads.
+const failedMedia = new Set();
+// Videos that play here with sound only: the browser reports no error, just a picture of width 0.
+const soundOnly = new Set();
 // The one record per vault (name, members, flags) that every visible vault count reads. Only
 // backend answers write it, so the latest answer is what the sidebar, picker and summary show.
 const vaultInfo = new Map();
@@ -406,9 +410,114 @@ function materialUrl(asset, material) {
   return `/api/chet/material?asset=${encodeURIComponent(asset.id)}&path=${encodeURIComponent(material.locator)}&token=${encodeURIComponent(token)}`;
 }
 
+// Materials with more to show than a name: a video, a folder with its file count, or anything on a drive
+// that is not connected. Where the backend sends none of these, cards stay as they were.
+const isFolderListed = m => m.files !== undefined && m.available !== false;
+const hasMedia = m => Boolean(lightbox) && (m.kind === 'video' || m.available === false || isFolderListed(m));
+
+function coverMaterial(asset) {
+  return firstImageMaterial(asset) || (asset.materials || []).find(hasMedia) || null;
+}
+
+const fileType = m => m.name.split('.').at(-1).toUpperCase();
+
+// Why this material is shown in words instead of as itself; empty while it can still be shown.
+function blockedReason(material, url) {
+  if (material.available === false) return '硬碟沒接上';
+  if (!failedMedia.has(url)) return '';
+  return material.kind === 'video' ? `瀏覽器無法播放 ${fileType(material)}` : '目前無法讀取這份素材';
+}
+
+function blockedHelp({source, url}) {
+  const help = source.available === false ? '存放這份素材的硬碟沒有接上。接上後重新整理，就能在這裡看。'
+    : source.kind === 'video' ? `瀏覽器無法播放這個 ${fileType(source)} 檔。請用電腦上的播放器打開。`
+    : blockedReason(source, url);
+  return source.locator ? `${help}\n位置：${source.locator}` : help;
+}
+
+// One material as the shared thumbnail and viewer take it. `source` is the backend's own record.
+function mediaItem(owner, source, index) {
+  const url = materialUrl(owner, source);
+  return {material: source, source, owner, index, url, lazy: true,
+    get previewKind() { return blockedReason(source, url) ? 'file' : source.kind; }};
+}
+
+// The pictures and videos in a folder. The first takes the folder's own key, so opening the folder's
+// tile, which the viewer itself never shows, starts there. Cover and removal act on the card's materials.
+function folderMedia({source, owner, index}) {
+  return (source.items || []).filter(m => m.kind === 'image' || m.kind === 'video').map((m, at) => Object.assign(
+    mediaItem(owner, m, index), {key: at ? `${index}/${at}` : String(index), canCover: false, canRemove: false},
+  ));
+}
+
+// The same video can be on a card, in the opened card and in the viewer; all of them learn what became of it.
+const stills = new WeakMap();
+function learned(set, url) {
+  set.add(url);
+  for (const box of document.querySelectorAll('.still')) stills.get(box)?.(url);
+}
+
+function still(item, onChange = () => {}) {
+  const box = el('span', 'still');
+  const draw = () => {
+    const reason = blockedReason(item.source, item.url) || (soundOnly.has(item.url) ? '瀏覽器顯示不出畫面' : '');
+    const preview = composerMod.materialThumbnail(document, {...item, previewKind: reason ? 'file' : item.previewKind});
+    box.replaceChildren(preview);
+    if (reason) return box.append(el('span', 'still-note', reason));
+    if (item.previewKind === 'video') {
+      box.append(el('span', 'preview-play', '▶'));
+      preview.addEventListener('loadedmetadata', () => {
+        if (!preview.videoWidth) learned(soundOnly, item.url);
+      });
+    }
+    preview.addEventListener('error', () => learned(failedMedia, item.url), {once: true});
+  };
+  stills.set(box, url => {
+    if (url !== item.url) return;
+    draw();
+    onChange();
+  });
+  draw();
+  return box;
+}
+
+function folderFace(item) {
+  const folder = item.source;
+  const face = el('span', 'folder-face');
+  const label = el('span', 'folder-label');
+  const mark = el('span', 'folder-mark');
+  mark.innerHTML = composerMod.icon('folder');
+  const count = el('span', 'folder-count');
+  label.append(mark);
+  if (folder.name !== item.owner.title) label.append(el('strong', '', folder.name));
+  label.append(count);
+  const media = isFolderListed(folder) ? folderMedia(item) : [];
+  const shown = media.slice(0, 4);
+  const trouble = () => !shown.length ? '' : shown.every(s => failedMedia.has(s.url)) ? '無法播放'
+    : shown.every(s => failedMedia.has(s.url) || soundOnly.has(s.url)) ? '顯示不出畫面' : '';
+  const describe = () => {
+    count.textContent = !isFolderListed(folder) ? blockedReason(folder)
+      : `${folder.files} 個檔案` + (trouble() && ` · ${media.length > shown.length ? `前 ${shown.length} 個` : '瀏覽器'}${trouble()}`);
+  };
+  describe();
+  if (shown.length) {
+    const grid = el('span', 'folder-stills');
+    grid.append(...shown.map(s => still(s, describe)));
+    face.append(grid);
+  } else label.append(el('small', 'folder-place', folder.locator));
+  face.append(label);
+  return face;
+}
+
 function cardArt(asset) {
-  const material = firstImageMaterial(asset);
+  const material = coverMaterial(asset);
   if (!material || !token) return fallbackArt();
+  if (hasMedia(material)) {
+    const item = mediaItem(asset, material, asset.materials.indexOf(material));
+    const art = material.kind === 'folder' ? folderFace(item) : still(item);
+    art.classList.add('card-art');
+    return art;
+  }
   const img = el('img', 'card-art');
   img.setAttribute('loading', 'lazy');
   img.decoding = 'async';
@@ -1183,12 +1292,14 @@ async function saveCard(asset, title, body, additions) {
 }
 
 function readerGallery(asset) {
-  return asset.materials.map((m, index) => {
+  return asset.materials.flatMap((m, index) => {
     const name = m.name || folderName(m.locator || '') || '檔案';
     const url = materialUrl(asset, m);
     const image = m.kind === 'image' || (!lightbox && imageExtRe.test(name));
     const material = {...m, name, mime:url.match(/^data:([^;,]+)/)?.[1] || m.mime};
-    return {material, index, url, owner:asset, key:String(index), listed:true, previewKind:image?'image':'file'};
+    const item = {material, source:m, index, url, owner:asset, key:String(index), listed:true, lazy:true,
+      get previewKind() { return blockedReason(m, url) ? 'file' : image ? 'image' : m.kind === 'video' && hasMedia(m) ? 'video' : 'file'; }};
+    return isFolderListed(m) ? [item, ...folderMedia(item)] : [item];
   });
 }
 
@@ -1225,6 +1336,16 @@ function refreshHistory() {
 
 function canChange() {
   return Boolean(lightbox && openCardId) && !busy && !editorHome && currentCard()?.state !== 'trashed';
+}
+
+function decorateFolder(item, card, open) {
+  const inside = isFolderListed(item.source) ? folderMedia(item).length : 0;
+  const face = folderFace(item);
+  card.classList.add('folder-media');
+  open.replaceChildren(face);
+  open.disabled = !inside;
+  open.setAttribute('aria-label', `資料夾 ${item.source.name}，${face.querySelector('.folder-count').textContent}`);
+  if (inside) open.append(el('span', 'folder-hint', `點開，左右切換裡面的 ${inside} 個圖片和影片`));
 }
 
 function mountCardReader() {
@@ -1267,10 +1388,15 @@ function mountCardReader() {
     body:(asset,node)=>renderBodyInto(node,asset.body),
     tags:renderReaderTags,
     gallery:readerGallery,
-    decorateMaterial({material, url},card,open) {
+    decorateMaterial(item,card,open) {
+      const {material, source, url} = item;
       if (open.dataset.kind === 'image') return;
-      open.disabled = true;
-      if (lightbox && material.kind === 'file' && url) {
+      open.disabled = !hasMedia(source);
+      if (source.kind === 'folder' && hasMedia(source)) decorateFolder(item, card, open);
+      else if (hasMedia(source)) {
+        open.replaceChildren(still(item), open.querySelector('.preview-index'));
+      }
+      if (lightbox && url && (material.kind === 'file' || (material.kind === 'video' && !material.linked))) {
         const link = el('a', '', '下載');
         link.href = url;
         link.download = material.name;
@@ -1278,13 +1404,21 @@ function mountCardReader() {
       }
     },
     viewer:{
-      acceptMedia(item) {
+      acceptMedia({owner, index, source, previewKind, url}) {
         const asset = currentCard();
-        const material = asset?.materials[item.index];
-        if (!material || item.owner !== asset || item.previewKind !== 'image' || !item.url) return false;
-        if (lightbox && (material.kind !== 'image' || item.material.kind !== 'image' ||
-          !/^(data:image\/|blob:|\/api\/chet\/material\?)/.test(item.url))) return false;
-        return item.url === materialUrl(asset, material);
+        const material = asset?.materials[index];
+        if (!material || owner !== asset || (source !== material && !material.items?.includes(source))) return false;
+        if (previewKind === 'file') return Boolean(blockedReason(source, url));
+        if (!url || url !== materialUrl(asset, source)) return false;
+        if (!lightbox) return previewKind === 'image';
+        return ['image', 'video'].includes(previewKind) && source.kind === previewKind &&
+          (url.startsWith(`data:${previewKind}/`) || /^(blob:|\/api\/chet\/material\?)/.test(url));
+      },
+      fileHelp:blockedHelp,
+      noPictureHelp:({source}) => '瀏覽器顯示不出這部影片的畫面，請用電腦上的播放器打開。' + (source.locator ? `位置：${source.locator}` : ''),
+      onPlayError({url}) {
+        learned(failedMedia, url);
+        return true;
       },
       onLeaveItem() {
         if (retry.closest('.lightbox-toolbar')) retry.hidden = true;
@@ -1366,7 +1500,7 @@ function renderReaderTags(asset,node) {
     ['Prim path', asset.primPath],
     ...(asset.materials.length
       ? asset.materials.map(m => {
-        if (m.kind === 'folder') {
+        if (m.kind === 'folder' && !hasMedia(m)) {
           return [`素材（${m.name}）`, '示範只記下資料夾名稱；正式產品會讓資料夾留在原位置'];
         }
         if (!m.linked) {
@@ -1931,9 +2065,10 @@ function renderLightboxCards() {
       : unsortedView ? '待歸類是空的。' : '這個 Lightbox 還沒有卡。點上方「新增資產…」建立卡片，或用左側「＋ 加 tag」把庫疊進來。';
   $('empty-results').hidden = assets.length > 0;
   $('assets').replaceChildren(...assets.map(asset => {
-    const primaryImg = firstImageMaterial(asset);
-    const hasArt = Boolean(primaryImg);
+    const cover = coverMaterial(asset);
+    const hasArt = Boolean(cover);
     const materialCount = (asset.materials || []).length;
+    const videoCount = (asset.materials || []).filter(m => m.kind === 'video').length;
     const card = el('article', `asset-card clickable${hasArt ? ' has-art' : ''}${selected.has(asset.id) ? ' selected' : ''}`);
     card.dataset.assetId = asset.id;
     card.tabIndex = 0;
@@ -2002,7 +2137,9 @@ function renderLightboxCards() {
     );
     if (hasArt) {
       card.append(cardArt(asset));
-      if (materialCount) card.append(el('span', 'cover-count', `${materialCount} 份素材`));
+      const onlyFolder = materialCount === 1 && cover.kind === 'folder' && hasMedia(cover);
+      const videos = videoCount && videoCount < materialCount ? `，${videoCount} 部影片` : '';
+      if (materialCount && !onlyFolder) card.append(el('span', 'cover-count', `${materialCount} 份素材${videos}`));
     }
     card.append(check, body);
     return card;
