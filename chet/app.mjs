@@ -2227,7 +2227,8 @@ async function routeLightbox(hash, revision, focus) {
     await post('lightbox/open', {path});
     if (revision !== requestId) return;
     renderLightboxWorkspace(focus);
-    $('status').textContent = flash;
+    const {pending} = lightbox.current;  // only the product server counts these
+    $('status').textContent = flash || (pending ? `有 ${pending} 張卡還在匯入，全部完成後才會出現。如果匯入已經停了，重跑同一次就會接續。` : '');
     await resumeDraft();
     document.title = `${$('view-title').textContent} · Chet — Zafkiel`;
   } catch (error) {
