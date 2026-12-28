@@ -13,6 +13,7 @@ const storageKey = 'zafkiel.chet.demo.v2';
 const maxStorageChars = 4_000_000;
 const maxImageUrlChars = 650_000;
 const maxNoteMaterials = 50;
+const pageSize = 100;
 const maxFileBytes = 300 * 1024;
 
 const art = drawing => 'data:image/svg+xml,' + encodeURIComponent(
@@ -96,8 +97,31 @@ const MEDIA_ASSETS = [
   ['備份照片', '資料夾在沒接上的硬碟裡。', [offline(linkedFolder('備份照片'))]],
 ].map(([title, body, materials], at) => ({id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac${at + 1}`, title, body, materials}));
 ASSETS.push(...MEDIA_ASSETS);
-const mediaByLocator = new Map(MEDIA_ASSETS.flatMap(asset => asset.materials).map(m => [m.locator, m]));
+
+// 大庫: 3,000 cards for reading a Lightbox page by page. They come in runs of 60, one event each, and every
+// third run is on a drive that is not connected. 婚禮 has two early cards and the rest far down.
+const largeDrive = 'F:/照片備份', unpluggedDrive = 'G:/沒接上的硬碟', runLength = 60;
+const EVENTS = ['京都', '街景', '海邊', '登山', '夜市', '家庭聚餐', '美術館', '貓', '沖繩', '工作參考'];
+const HILLS = ['#7ba5a0', '#8c9a73', '#c79353', '#748e7f', '#a14939', '#6e8982', '#c79c75', '#466b5d'];
+const LARGE = Array.from({length: 3000}, (_, n) => {
+  const run = Math.floor(n / runLength), wedding = n === 12 || n === 47 || (run === 21 && n % runLength < 34);
+  const event = wedding ? '婚禮' : EVENTS[run % EVENTS.length], number = String(3000 - n).padStart(4, '0');
+  const place = `${run % 3 === 2 ? unpluggedDrive : largeDrive}/${event}/IMG_${number}.svg`;
+  const [far, near] = [HILLS[(n * 3 + run) % 8], HILLS[(n * 5 + run + 3) % 8]], top = 50 + n * 37 % 60;
+  const material = {kind: 'image', name: `IMG_${number}.svg`, locator: place, linked: true,
+    url: art(`<path fill="${far}" d="M0 ${top} Q${90 + n % 120} ${top - 40} 220 ${top + 12} T400 ${top - 8} V180 H0Z"/><path fill="${near}" d="M0 ${top + 52} Q140 ${top + 8} 260 ${top + 48} T400 ${top + 34} V180 H0Z"/>`)};
+  const note = n % 50 === 7;  // a note without a file
+  return {id: `dddddddd-dddd-4ddd-8ddd-${String(n + 1).padStart(12, '0')}`, event, pick: n % 37 === 5,
+    title: note ? `${event}筆記 ${number}` : `${event} ${number}`, body: note ? '只有文字，沒有素材。' : '',
+    materials: note ? [] : [run % 3 === 2 ? offline(material) : material]};
+});
+const largeStart = ASSETS.length;
+ASSETS.push(...LARGE.map(({id, title, body, materials}) => ({id, title, body, materials})));
+const mediaByLocator = new Map([...MEDIA_ASSETS, ...LARGE].flatMap(asset => asset.materials).map(m => [m.locator, m]));
 const assetById = new Map(ASSETS.map(asset => [asset.id, asset]));
+
+const LARGE_TAGS = [...EVENTS, '婚禮', '精選'].map(name => [name, false,
+  LARGE.flatMap((asset, n) => (name === '精選' ? asset.pick : asset.event === name) ? [largeStart + n] : [])]);
 
 // Cards 8–10 (雨天窗邊、市場清單、舊照片掃描) are in no Collection.
 const COLLECTIONS = [
@@ -108,6 +132,7 @@ const COLLECTIONS = [
   ['設計', false, [5]],
   ['垃圾桶', true, [4, 10]],
   ['封存', false, []],
+  ...LARGE_TAGS,
 ].map(([name, trash, indices]) => ({path: `${root}/${name}`, name, trash, members: indices.map(i => ASSETS[i].id)}));
 
 // Most recently opened first. 我的 Lightbox layers every Collection and lists cards 8–10 itself (its 待歸類);
@@ -116,6 +141,7 @@ const LIGHTBOXES = [
   ['我的 Lightbox', ['日常素材', '靈感收藏', '旅行', '日常', '設計', '垃圾桶', '封存'], [7, 8, 9]],
   ['旅行企劃', ['旅行'], []],
   ['影片與資料夾', [], MEDIA_ASSETS.map(asset => ASSETS.indexOf(asset))],
+  ['大庫', LARGE_TAGS.map(([name]) => name), []],
 ].map(([name, layers, own]) => ({
   path: `${lightboxRoot}/${name}`, name, layers: layers.map(n => `${root}/${n}`), own: own.map(i => ASSETS[i].id),
 }));
@@ -124,9 +150,9 @@ const fail = (code, message, status = 409) => { throw Object.assign(Error(messag
 const key = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLocaleLowerCase();
 const nameKey = value => value.trim().toLocaleLowerCase();
 const sorted = ids => [...ids].sort();
-const seed = () => ({
-  collections: COLLECTIONS.map(c => ({...c, members: new Set(c.members)})),
-  lightboxes: LIGHTBOXES.map(b => ({...b, layers: [...b.layers], own: new Set(b.own)})),
+const seed = samples => ({
+  collections: samples.collections.map(c => ({...c, members: new Set(c.members)})),
+  lightboxes: samples.lightboxes.map(b => ({...b, layers: [...b.layers], own: new Set(b.own)})),
   notes: [],
 });
 
@@ -144,7 +170,11 @@ function videoUrl(data) {
 }
 const forPage = m => ({...m, ...(m.kind === 'video' && m.url && {url: videoUrl(m.url)}), ...(m.items && {items: m.items.map(forPage)})});
 
-export function createDemoBackend(storage = null) {
+// `large: false` leaves 大庫 and its Collections out.
+export function createDemoBackend(storage = null, {large = true} = {}) {
+  const largeTags = LARGE_TAGS.map(([name]) => `${root}/${name}`);
+  const samples = large ? {collections: COLLECTIONS, lightboxes: LIGHTBOXES}
+    : {collections: COLLECTIONS.filter(c => !largeTags.includes(c.path)), lightboxes: LIGHTBOXES.filter(b => b.name !== '大庫')};
   let {collections, lightboxes, notes, draftEpoch = ''} = load();
 
   function sanitizeMaterial(raw) {
@@ -198,12 +228,20 @@ export function createDemoBackend(storage = null) {
         && Array.isArray(savedNotes) && savedNotes.every(n => typeof n?.id === 'string' && typeof n.title === 'string' && typeof n.body === 'string')) {
         const ids = new Set([...assetById.keys(), ...savedNotes.map(n => n.id)]);
         const known = list => new Set(list.filter(id => ids.has(id)));
+        for (const c of samples.collections.filter(c => largeTags.includes(c.path) && !saved.collections.some(item => key(item.path) === key(c.path)))) {
+          // The save may have its own tag of that name. A note finds its tag by name, so the two must differ.
+          const taken = name => saved.collections.some(item => nameKey(item.name) === nameKey(name));
+          let {name} = c;
+          for (let n = 1; taken(name); n++) name = `${c.name}（大庫${n > 1 ? ` ${n}` : ''}）`;
+          saved.collections.push({...c, name, members: [...c.members]});
+        }
         for (const c of COLLECTIONS.filter(c => c.trash || c.name === '封存')) {
           if (!saved.collections.some(item => item.name === c.name)) saved.collections.push({...c, members: []});
         }
-        // Saves from before this sample Lightbox get it too.
-        const media = LIGHTBOXES.at(-1);
-        if (!saved.lightboxes.some(b => key(b.path) === key(media.path))) saved.lightboxes.push({...media, layers: [...media.layers]});
+        // Saves from before these sample Lightboxes get them too.
+        for (const box of samples.lightboxes.slice(2)) {
+          if (!saved.lightboxes.some(b => key(b.path) === key(box.path))) saved.lightboxes.push({...box, layers: [...box.layers]});
+        }
         return {
           draftEpoch: saved.draftEpoch,
           collections: saved.collections.map(c => ({path: c.path, name: c.name, trash: c.trash === true, members: known(c.members)})),
@@ -218,7 +256,7 @@ export function createDemoBackend(storage = null) {
         };
       }
     } catch { /* fall back to the seed */ }
-    return seed();
+    return seed(samples);
   }
 
   // Like lightbox.reconcile: no Lightbox lists itself a card one of its Collections lists. Every write saves,
@@ -240,11 +278,18 @@ export function createDemoBackend(storage = null) {
     ({collections, lightboxes, notes, draftEpoch} = prev);
   }
 
+  // 大庫 lists thousands of cards. While one of its tags is as it came, it stays out of the save, which has
+  // little room, and load() adds it again.
+  const asItCame = c => {
+    const sample = largeTags.includes(c.path) && samples.collections.find(item => item.path === c.path);
+    return sample && sample.members.length === c.members.size && sample.members.every(id => c.members.has(id));
+  };
+
   function save({strict = false} = {}) {
     reconcile();
     const json = JSON.stringify({
       draftEpoch,
-      collections: collections.map(c => ({...c, members: [...c.members]})),
+      collections: collections.filter(c => !asItCame(c)).map(c => ({...c, members: [...c.members]})),
       lightboxes: lightboxes.map(b => ({...b, own: [...b.own]})),
       notes,
     });
@@ -285,24 +330,71 @@ export function createDemoBackend(storage = null) {
   };
   // A sample's saved edits shadow it in place, preserving the original card order.
   const ordered = ids => [...notes.filter(n => !assetById.has(n.id)).map(n => n.id), ...ASSETS.map(a => a.id)].filter(id => ids.has(id));
-  const stateOf = (box, id) => {
-    const tags = layersOf(box).filter(c => c.members.has(id));
+  const stateOf = (box, id, layers = layersOf(box)) => {
+    const tags = layers.filter(c => c.members.has(id));
     if (tags.some(c => c.name === '垃圾桶')) return 'trashed';
     return tags.some(c => c.name === '封存') ? 'archived' : 'active';
   };
-  const activeCount = box => [...cardIds(box)].filter(id => stateOf(box, id) === 'active').length;
-  const view = box => ({
-    path: box.path,
-    name: box.name,
-    tags: layersOf(box).map(c => ({path: c.path, name: c.name, trash: c.trash, members: sorted(c.members)})),
-    unsorted: sorted(unsorted(box)),
-    assets: ordered(cardIds(box)).map(id => ({...card(id), state: stateOf(box, id)})),
-    // Collections this Lightbox does not layer yet: what 加 tag offers.
-    others: collections.filter(c => !layered(box, c)).map(c => ({path: c.path, name: c.name, trash: c.trash, members: c.members.size})),
-  });
+  const activeIds = (box, layers = layersOf(box)) => [...cardIds(box)].filter(id => stateOf(box, id, layers) === 'active');
+  const activeCount = box => activeIds(box).length;
+  // A card can be seen when it has no file, or when at least one of its files is there.
+  const inSight = id => { const {materials = []} = noteAt(id) || assetById.get(id); return !materials.length || materials.some(m => m.available !== false); };
+  // One page of a Lightbox. `asked` is what the page shows: its chosen tags, 待歸類 or a state, whether it wants
+  // the cards that cannot be seen, how many cards it holds, and one card (`keep`) it needs open; when that is not among the listed, `extra` says so.
+  // Every count is of the whole Lightbox. Member lists name only the cards that are sent.
+  // Asked nothing, it sends every card there is. When all of home fits one page, all of it is sent (`page.all`) and the page picks out the chosen tags itself.
+  let asked = {};
+  const listing = box => {
+    const {tags = [], unsorted: looseOnly = false, state = 'active', everything = true} = asked;
+    const layers = layersOf(box), loose = new Set(unsorted(box)), mine = cardIds(box);
+    const chosen = layers.filter(c => tags.some(path => key(path) === key(c.path)));
+    const states = new Map([...mine].map(id => [id, stateOf(box, id, layers)]));
+    const active = ordered(mine).filter(id => states.get(id) === 'active');
+    // Only the home view leaves out what cannot be seen.
+    const home = state === 'active' && !looseOnly;
+    const all = home && (everything ? active : active.filter(inSight)).length <= pageSize;
+    const matching = state !== 'active' ? ordered(mine).filter(id => states.get(id) === state)
+      : looseOnly ? active.filter(id => loose.has(id))
+      : all ? active : active.filter(id => chosen.every(c => c.members.has(id)));
+    const seen = home ? matching.filter(inSight) : matching;
+    const listed = everything ? matching : seen;
+    return {layers, loose, mine, chosen, states, active, home, all, matching, seen, listed};
+  };
+  // What the page held before a change, so that the answer still has it when cards come in among it.
+  // `chosen` differs when the change took a chosen tag away: that is another view.
+  const heldBy = box => { const {chosen, listed} = listing(box); return {chosen, ids: new Set(listed.slice(0, asked.count))}; };
+  let held;
+  const view = box => {
+    const {everything = true, keep} = asked;
+    const {layers, loose, mine, chosen, states, active, home, all, matching, seen, listed} = listing(box);
+    let count = asked.count ?? Infinity;
+    if (held?.chosen.length === chosen.length) count = Math.max(count, listed.findLastIndex(id => held.ids.has(id)) + 1);
+    const counted = home ? listed : everything ? active : active.filter(inSight);
+    const sent = asked.count ? listed.slice(0, count) : ordered(mine);
+    const extra = keep && mine.has(keep) && !sent.includes(keep) ? keep : undefined;
+    if (extra) sent.push(extra);
+    const has = new Set(sent);
+    return {
+      path: box.path,
+      name: box.name,
+      tags: layers.map(c => ({path: c.path, name: c.name, trash: c.trash, count: counted.filter(id => c.members.has(id)).length,
+        members: sorted(c.members).filter(id => has.has(id))})),
+      unsorted: sorted(loose).filter(id => has.has(id)),
+      assets: sent.map(id => ({...card(id), state: states.get(id)})),
+      // Collections this Lightbox does not layer yet: what 加 tag offers.
+      others: collections.filter(c => !layered(box, c)).map(c => ({path: c.path, name: c.name, trash: c.trash, members: c.members.size})),
+      activeCount: active.length,
+      page: {
+        all, extra, loaded: Math.min(count, listed.length), total: listed.length, hidden: matching.length - seen.length,
+        unsorted: active.filter(id => loose.has(id)).length,
+        rows: active.reduce((sum, id) => sum + layers.filter(c => c.members.has(id)).length, 0),
+      },
+    };
+  };
   // Every answer carries the recent list and the Lightbox it touched; the shell renders only from the latest one.
   const answer = (box, extra = {}) => ({...extra, lightbox: {
     draftEpoch,
+    paged: true,
     recent: lightboxes.map(b => ({path: b.path, name: b.name, tags: layersOf(b).length, cards: activeCount(b)})),
     current: box ? view(box) : null,
   }});
@@ -358,12 +450,20 @@ export function createDemoBackend(storage = null) {
   const handlers = {
     bootstrap: () => ({token: 'demo', engine: 'demo', prototype: true, mode: 'demo', synthetic: true, samples: {root, parent}, ...answer(null)}),
     reset: () => {
-      ({collections, lightboxes, notes} = seed());
+      ({collections, lightboxes, notes} = seed(samples));
       draftEpoch = crypto.randomUUID();
       save({strict: true});
       return {samples: {root, parent}, synthetic: true, ...answer(null)};
     },
     'lightbox/open': data => answer(bump(boxOrFail(data.path))),
+    // The open Lightbox again, for another choice of tags or cards.
+    'lightbox/view': data => answer(boxOrFail(data.lightbox)),
+    // The cards after the first `from` of the same view.
+    'lightbox/more': data => {
+      asked = {...asked, count: data.from + pageSize, keep: undefined};
+      const {assets, tags, unsorted, page} = view(boxOrFail(data.lightbox));
+      return {more: {assets: assets.slice(data.from), tags, unsorted, page}};
+    },
     'lightbox/create': data => {
       const name = String(data.name || '').trim();
       return answer(newLightbox(`${lightboxRoot}/${name}`, name), {created: true});
@@ -488,7 +588,11 @@ export function createDemoBackend(storage = null) {
       if (!Object.hasOwn(handlers, action)) fail('NOT_FOUND', '找不到操作', 404);
       const before = ['lightbox/tag', 'lightbox/untag', 'reset'].includes(action) && snapshot();
       try {
-        body = handlers[action](init.body ? JSON.parse(init.body) : {});
+        const data = init.body ? JSON.parse(init.body) : {};
+        asked = data.view || {};
+        const box = asked.count && !['lightbox/view', 'lightbox/more'].includes(action) && lightboxAt(data.lightbox);
+        held = box ? heldBy(box) : undefined;
+        body = handlers[action](data);
       } catch (error) {
         if (before) restore(before);
         throw error;

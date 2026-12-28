@@ -145,8 +145,9 @@
             </div>
           </div>
         </article>
-        <div class="results-bar"><p id="asset-count"></p><label class="search-label" for="search">搜尋本頁<input id="search" type="search" placeholder="名稱或庫名" autocomplete="off"></label></div>
+        <div class="results-bar"><p id="asset-count"></p><label id="show-all-choice" class="show-all" hidden><input type="checkbox" id="show-all">顯示全部 <span id="show-all-count"></span></label><label class="search-label" for="search">搜尋本頁<input id="search" type="search" placeholder="名稱或庫名" autocomplete="off"></label></div>
         <div id="assets" class="asset-grid"></div>
+        <div id="load-more" class="load-more" hidden><button type="button" id="load-more-button"></button></div>
         <p id="empty-results" class="empty-results" hidden>沒有符合的資產。試試其他名稱或庫名。</p>
         <details class="identity-note"><summary>這些資產如何組成目前的畫面？</summary><p id="identity-summary"></p><p>展開卡片可看 ID、prim path、原檔路徑（在資產上）與所屬庫名單。移除庫不會刪除資產或原檔。</p></details>
       </section>

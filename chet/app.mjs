@@ -194,6 +194,7 @@ function membershipNames(asset) {
 }
 
 async function post(action, data) {
+  if (lightbox?.paged && action.startsWith('lightbox/')) data = {...data, view: wantedView()};
   const response = await fetch('/api/chet/' + action, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Zafkiel-Token': token},
@@ -1136,12 +1137,105 @@ function useLightboxWording() {
   for (const details of document.querySelectorAll('.secondary-open')) details.open = true;
 }
 
+// Reading page by page (a backend that says `paged`). An answer then holds the first cards of what is on
+// screen, `page` counts the rest, and `lightbox/more` brings the next ones. The page asks with wantedView().
+const pageSize = 100;
+let cardCount = pageSize;      // how many cards the page holds, so that a change leaves them there
+let everything = false;        // 顯示全部: home also lists the cards none of whose files can be seen
+let keptCard = null;
+let loadingMore = false, moreFailed = false;
+const paging = () => lightbox?.current?.page;
+// The backend picks the cards with the chosen tags, unless the page holds all of home and picks them itself.
+const pickedThere = () => Boolean(paging()) && !paging().all;
+const wantedView = () => ({tags: tagFilter, unsorted: unsortedView, state: list?.state || 'active',
+  everything, count: cardCount, keep: openCardId || keptCard || undefined});
+const inSight = asset => !asset.materials.length || asset.materials.some(m => m.available !== false);
+
+// Another choice of tags or cards: read its first page. When that fails, the choice stays what the page shows.
+let failedView;
+// 重試 is for the choice that failed, not for a newer one.
+function forgetFailedView() {
+  if (!failedView || retry.onclick !== failedView.action) return;
+  retry.hidden = true;
+  if ($('status').textContent === failedView.message) $('status').textContent = '';
+  failedView = null;
+}
+
+async function changeView(next) {
+  const before = {tagFilter, everything, cardCount};
+  const choose = choice => { ({tagFilter, everything, cardCount} = choice); };
+  choose({...before, cardCount: pageSize, ...next});
+  forgetFailedView();
+  setBusy(true);
+  let failure = '';
+  try {
+    await post('lightbox/view', {lightbox: lightbox.current.path});
+  } catch (error) {
+    failure = error.message;
+    choose(before);
+  }
+  setBusy(false);
+  renderLightboxWorkspace();
+  if (failure) {
+    offerRetry(failure, () => changeView(next));
+    failedView = {action: retry.onclick, message: failure};
+  }
+  runPendingRoute();
+}
+
+async function loadMore() {
+  const current = lightbox?.current, page = paging();
+  if (busy || loadingMore || !page || page.loaded >= page.total) return;
+  loadingMore = true;
+  moreFailed = false;
+  renderPaging();
+  let more;
+  try {
+    ({more} = await post('lightbox/more', {lightbox: current.path, from: page.loaded}));
+  } catch { moreFailed = lightbox.current === current; }
+  loadingMore = false;
+  // A change or another view came first; its answer does not have these cards.
+  if (lightbox.current !== current || busy) return renderPaging();
+  if (more) {
+    const known = new Map(current.assets.map(asset => [asset.id, asset]));
+    const added = more.assets.map(asset => known.get(asset.id) || asset), ids = new Set(added.map(asset => asset.id));
+    current.assets = [...current.assets.filter(asset => !ids.has(asset.id)), ...added];
+    for (const [at, tag] of current.tags.entries()) for (const id of more.tags[at].members) tag.members.add(id);
+    for (const id of more.unsorted) current.unsorted.add(id);
+    current.page = {...more.page, extra: ids.has(page.extra) ? undefined : page.extra};
+    cardCount = Math.max(pageSize, more.page.loaded);
+    renderCardSummary();
+    $('assets').append(...visibleCards().filter(asset => ids.has(asset.id)).map(lightboxCard));
+  }
+  renderPaging();
+}
+
+let nearEnd;
+function renderPaging() {
+  const page = paging(), home = !list && !unsortedView;
+  document.querySelector('.layout').classList.toggle('paged', Boolean(page));
+  $('show-all-choice').hidden = !page || !home || !page.hidden;
+  $('show-all').checked = everything;
+  if (page) $('show-all-count').textContent = `（有 ${page.hidden} 筆的素材現在看不到）`;
+  const left = page ? page.total - page.loaded : 0, button = $('load-more-button');
+  $('load-more').hidden = !left;
+  button.disabled = busy || loadingMore;
+  button.textContent = loadingMore ? '正在載入…' : `${moreFailed ? '沒有載入成功，再試一次：' : ''}再載入 ${Math.min(left, pageSize)} 筆（還有 ${left} 筆）`;
+  nearEnd?.disconnect();
+  if (!left || loadingMore || moreFailed || !window.IntersectionObserver) return;
+  nearEnd ??= new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) void loadMore(); }, {rootMargin: '800px'});
+  nearEnd.observe($('load-more'));
+}
+
 function noteLightbox(result) {
   if (!result?.lightbox) return;
   const {recent: boxes, current} = result.lightbox;
   // A copy of a Lightbox has the same cards. What was seen for one is not taken for the other.
   if (openingLightbox || current?.path !== lightbox?.current?.path) forgetLooks();
-  if (current) {
+  if (current?.page) {
+    cardCount = Math.max(pageSize, current.page.loaded);
+    moreFailed = false;
+  } else if (current) {
     const active = new Set(current.assets.filter(a => a.state === 'active').map(a => a.id));
     current.unsorted = current.unsorted.filter(id => active.has(id));
     for (const tag of current.tags) tag.count = tag.members.filter(id => active.has(id)).length;
@@ -1151,6 +1245,7 @@ function noteLightbox(result) {
   told = new WeakSet();
   lightbox = {
     draftEpoch: result.lightbox.draftEpoch,
+    paged: result.lightbox.paged,
     recent: boxes,
     current: current && {...current, tags: current.tags.map(t => ({...t, members: new Set(t.members)})), unsorted: new Set(current.unsorted)},
   };
@@ -1173,11 +1268,11 @@ const cardLabel = asset => asset.title || plainBodyLine(asset.body).slice(0, 40)
 
 // The cards on the page before the search box: 待歸類, or every card that carries all chosen tags.
 function lightboxCards() {
-  const cards = lightbox.current.assets.filter(asset => asset.state === (list?.state || 'active'));
+  const cards = lightbox.current.assets.filter(asset => asset.state === (list?.state || 'active') && asset.id !== paging()?.extra);
   if (list) return cards;
   if (unsortedView) return cards.filter(isUnsorted);
   const chosen = tagFilter.map(tagAt);
-  return cards.filter(asset => chosen.every(tag => tag.members.has(asset.id)));
+  return cards.filter(asset => (!paging() || everything || inSight(asset)) && chosen.every(tag => tag.members.has(asset.id)));
 }
 
 const searchText = () => $('search').value.trim().toLocaleLowerCase();
@@ -2160,6 +2255,12 @@ async function resumeDraft() {
   }
   if (draft) {
     if (draft.id) {
+      if (paging() && !lightbox.current.assets.some(a => a.id === draft.id)) {
+        // The card being edited is further down than what is loaded.
+        keptCard = draft.id;
+        await post('lightbox/view', {lightbox: lightbox.current.path}).finally(() => { keptCard = null; });
+        renderLightboxWorkspace();
+      }
       if (!lightbox.current.assets.some(a => a.id === draft.id && a.state !== 'trashed')) {
         journal = next;
         const clear = () => next.remove().catch(() => offerRetry('無法清除失效的草稿。', clear));
@@ -2343,12 +2444,14 @@ function renderLightboxNav() {
   }
   // A chosen tag or a search narrows the sidebar to the tags the cards on screen carry, counted on screen;
   // chosen tags stay listed so they can be dropped.
-  const narrowed = !unsortedView && Boolean(tagFilter.length || searchText());
+  // Tags that search the whole Lightbox come back counted.
+  const page = current.page, searched = Boolean(pickedThere() && tagFilter.length && !searchText());
+  const narrowed = !searched && !unsortedView && Boolean(tagFilter.length || searchText());
   const onScreen = narrowed ? visibleCards() : [];
   const ordinary = current.tags.filter(t => t.name !== '垃圾桶' && t.name !== '封存');
   const shown = narrowed
     ? ordinary.filter(tag => tagFilter.includes(tag.path) || onScreen.some(asset => tag.members.has(asset.id)))
-    : ordinary;
+    : searched ? ordinary.filter(tag => tagFilter.includes(tag.path) || tag.count) : ordinary;
   heading.nodeValue = 'Tag ';
   $('vault-count').textContent = String(shown.length);
   $('vault-links').replaceChildren(...shown.map(tag => {
@@ -2371,113 +2474,121 @@ function renderLightboxNav() {
     ? `同時符合：${tagFilter.map(path => tagAt(path).name).join('、')}`
     : '點 tag 篩選；再點一個＝同時符合';
   $('clear-filters').hidden = !tagFilter.length;
-  $('unsorted-count').textContent = `${current.unsorted.size} 筆`;
+  $('unsorted-count').textContent = `${page?.unsorted ?? current.unsorted.size} 筆`;
   for (const id of ['home-link', 'unsorted-link', 'archive-link', 'trash-link']) {
     if (id === (list?.link || (unsortedView ? 'unsorted-link' : 'home-link'))) $(id).setAttribute('aria-current', 'page');
     else $(id).removeAttribute('aria-current');
   }
 }
 
-function renderLightboxCards() {
-  const query = searchText();
-  const all = lightboxCards();
-  const assets = visibleCards(query);
-  $('asset-count').textContent = query
-    ? `顯示 ${assets.length} / ${all.length} 筆資產`
+// How many cards, and why there are none.
+function renderCardSummary(query = searchText()) {
+  const page = paging(), all = lightboxCards(), partly = page && page.loaded < page.total;
+  const count = pickedThere() ? page.total : all.length;
+  $('asset-count').textContent = (query
+    ? `顯示 ${visibleCards(query).length} / ${all.length} 筆資產`
     : unsortedView
-      ? `${all.length} 筆待歸類`
+      ? `${count} 筆待歸類`
       : tagFilter.length
-        ? `${all.length} 筆同時符合 ${tagFilter.length} 個 tag`
-        : `${all.length} 筆資產 · ${lightbox.current.tags.length} 個 tag`;
+        ? `${count} 筆同時符合 ${tagFilter.length} 個 tag`
+        : `${count} 筆資產 · ${lightbox.current.tags.length} 個 tag`) + (partly ? ` · 已載入 ${page.loaded} 筆` : '');
   $('empty-results').textContent = list ? list.label + '是空的。' : query
     ? '沒有符合的資產。試試其他名稱或 tag。'
     : tagFilter.length
       ? '沒有同時符合這些 tag 的卡。按左側「清除」看回全部。'
-      : unsortedView ? '待歸類是空的。' : '這個 Lightbox 還沒有卡。點上方「新增資產…」建立卡片，或用左側「＋ 加 tag」把庫疊進來。';
-  $('empty-results').hidden = assets.length > 0;
-  $('assets').replaceChildren(...assets.map(asset => {
-    const cover = coverMaterial(asset);
-    const hasArt = Boolean(cover);
-    const materialCount = (asset.materials || []).length;
-    const videoCount = (asset.materials || []).filter(m => m.kind === 'video').length;
-    const card = el('article', `asset-card clickable${hasArt ? ' has-art' : ''}${selected.has(asset.id) ? ' selected' : ''}`);
-    card.dataset.assetId = asset.id;
-    card.tabIndex = 0;
+      : unsortedView ? '待歸類是空的。' : paging()?.hidden ? '這些卡的素材現在都看不到，可能是硬碟沒接上。勾選「顯示全部」就會列出來。' : '這個 Lightbox 還沒有卡。點上方「新增資產…」建立卡片，或用左側「＋ 加 tag」把庫疊進來。';
+  $('empty-results').hidden = visibleCards(query).length > 0;
+}
 
-    const check = el('button', 'card-check');
-    check.type = 'button';
-    check.hidden = asset.state === 'trashed';
-    check.disabled = busy;
-    check.setAttribute('aria-pressed', String(selected.has(asset.id)));
-    check.setAttribute('aria-label', `選取 ${cardLabel(asset)}`);
-    check.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5 8.2 14.2 15.5 6.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    check.addEventListener('click', event => {
-      event.stopPropagation();
-      if (busy) return;
-      applyCardSelection(asset.id, {shift: event.shiftKey, fromCheck: true});
-    });
+function renderLightboxCards() {
+  renderCardSummary();
+  $('assets').replaceChildren(...visibleCards().map(lightboxCard));
+  renderPaging();
+}
 
-    card.addEventListener('mousedown', event => {
-      if (event.shiftKey) event.preventDefault();
-    });
-    card.addEventListener('click', event => {
-      if (busy || event.target.closest('button,a,summary,details')) return;
-      if (event.shiftKey) {
-        event.preventDefault();
-        applyCardSelection(asset.id, {shift: true, fromCheck: false});
-        return;
-      }
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        applyCardSelection(asset.id, {shift: false, fromCheck: true});
-        return;
-      }
+function lightboxCard(asset) {
+  const cover = coverMaterial(asset);
+  const hasArt = Boolean(cover);
+  const materialCount = (asset.materials || []).length;
+  const videoCount = (asset.materials || []).filter(m => m.kind === 'video').length;
+  const card = el('article', `asset-card clickable${hasArt ? ' has-art' : ''}${selected.has(asset.id) ? ' selected' : ''}`);
+  card.dataset.assetId = asset.id;
+  card.tabIndex = 0;
+
+  const check = el('button', 'card-check');
+  check.type = 'button';
+  check.hidden = asset.state === 'trashed';
+  check.disabled = busy;
+  check.setAttribute('aria-pressed', String(selected.has(asset.id)));
+  check.setAttribute('aria-label', `選取 ${cardLabel(asset)}`);
+  check.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5 8.2 14.2 15.5 6.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  check.addEventListener('click', event => {
+    event.stopPropagation();
+    if (busy) return;
+    applyCardSelection(asset.id, {shift: event.shiftKey, fromCheck: true});
+  });
+
+  card.addEventListener('mousedown', event => {
+    if (event.shiftKey) event.preventDefault();
+  });
+  card.addEventListener('click', event => {
+    if (busy || event.target.closest('button,a,summary,details')) return;
+    if (event.shiftKey) {
+      event.preventDefault();
+      applyCardSelection(asset.id, {shift: true, fromCheck: false});
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      applyCardSelection(asset.id, {shift: false, fromCheck: true});
+      return;
+    }
+    openReader(asset.id, card);
+  });
+  card.addEventListener('keydown', event => {
+    if (busy || event.target !== card) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
       openReader(asset.id, card);
-    });
-    card.addEventListener('keydown', event => {
-      if (busy || event.target !== card) return;
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        openReader(asset.id, card);
-      }
-    });
+    }
+  });
 
-    const tags = tagsOf(asset);
-    const body = el('div', 'card-content');
-    const title = el('h2', '', asset.title || '');
-    if (!asset.title) title.hidden = true;
-    body.append(title);
-    if (!hasArt || !asset.title) {
-      const caption = el('div', asset.title ? 'card-caption' : 'card-caption card-caption-only');
-      renderBodyInto(caption, asset.body || '', {excerpt: true});
-      if (!asset.body) caption.hidden = true;
-      body.append(caption);
-    }
-    if (!hasArt && materialCount) {
-      body.append(el('p', 'material-count', `${materialCount} 份素材`));
-    }
-    const chips = el('div', 'chips');
-    for (const tag of tags) chips.append(el('span', 'chip', tag.name));
-    if (isUnsorted(asset)) chips.append(el('span', 'chip unsorted', '待歸類'));
-    body.append(
-      chips,
-      el('p', `source-badge${tags.length > 1 ? ' shared' : ''}`, isUnsorted(asset)
-        ? '這個 Lightbox 裡還沒有 tag · 待歸類'
-        : !tags.length ? '還沒有 tag'
-        : tags.length > 1 ? `屬於 ${tags.length} 個 tag · 原檔一份` : `屬於：${tags[0].name}`),
-    );
-    if (hasArt) {
-      card.append(cardArt(asset));
-      const onlyFolder = materialCount === 1 && cover.kind === 'folder' && hasMedia(cover);
-      const videos = videoCount && videoCount < materialCount ? `，${videoCount} 部影片` : '';
-      if (materialCount && !onlyFolder) card.append(el('span', 'cover-count', `${materialCount} 份素材${videos}`));
-    }
-    card.append(check, body);
-    return card;
-  }));
+  const tags = tagsOf(asset);
+  const body = el('div', 'card-content');
+  const title = el('h2', '', asset.title || '');
+  if (!asset.title) title.hidden = true;
+  body.append(title);
+  if (!hasArt || !asset.title) {
+    const caption = el('div', asset.title ? 'card-caption' : 'card-caption card-caption-only');
+    renderBodyInto(caption, asset.body || '', {excerpt: true});
+    if (!asset.body) caption.hidden = true;
+    body.append(caption);
+  }
+  if (!hasArt && materialCount) {
+    body.append(el('p', 'material-count', `${materialCount} 份素材`));
+  }
+  const chips = el('div', 'chips');
+  for (const tag of tags) chips.append(el('span', 'chip', tag.name));
+  if (isUnsorted(asset)) chips.append(el('span', 'chip unsorted', '待歸類'));
+  body.append(
+    chips,
+    el('p', `source-badge${tags.length > 1 ? ' shared' : ''}`, isUnsorted(asset)
+      ? '這個 Lightbox 裡還沒有 tag · 待歸類'
+      : !tags.length ? '還沒有 tag'
+      : tags.length > 1 ? `屬於 ${tags.length} 個 tag · 原檔一份` : `屬於：${tags[0].name}`),
+  );
+  if (hasArt) {
+    card.append(cardArt(asset));
+    const onlyFolder = materialCount === 1 && cover.kind === 'folder' && hasMedia(cover);
+    const videos = videoCount && videoCount < materialCount ? `，${videoCount} 部影片` : '';
+    if (materialCount && !onlyFolder) card.append(el('span', 'cover-count', `${materialCount} 份素材${videos}`));
+  }
+  card.append(check, body);
+  return card;
 }
 
 function renderLightboxWorkspace(focus = false) {
+  forgetFailedView();
   const current = lightbox.current;
   $('entry-page').hidden = true;
   $('workspace-page').hidden = false;
@@ -2494,10 +2605,11 @@ function renderLightboxWorkspace(focus = false) {
   if (list && !editorHome) $('composer').hidden = true;
   $('back-stage').hidden = !unsortedView && !list;
   $('remove-vault').hidden = true;
-  const rows = current.tags.reduce((sum, tag) => sum + tag.count, 0);
+  const rows = current.page?.rows ?? current.tags.reduce((sum, tag) => sum + tag.count, 0);
+  const loose = current.page?.unsorted ?? current.unsorted.size;
   $('identity-summary').textContent = unsortedView
-    ? `待歸類有 ${current.unsorted.size} 張卡；它們只在這個 Lightbox 裡，這裡沒有任何 tag。`
-    : `${rows} 筆 tag 成員列＋${current.unsorted.size} 張待歸類 → ${current.activeCount} 個資產身分。相同 ID 合併為一張卡；原檔仍一份。`;
+    ? `待歸類有 ${loose} 張卡；它們只在這個 Lightbox 裡，這裡沒有任何 tag。`
+    : `${rows} 筆 tag 成員列＋${loose} 張待歸類 → ${current.activeCount} 個資產身分。相同 ID 合併為一張卡；原檔仍一份。`;
   pruneSelection();
   renderLightboxNav();
   renderLightboxCards();
@@ -2512,12 +2624,15 @@ function renderLightboxWorkspace(focus = false) {
 }
 
 function toggleTag(path) {
-  tagFilter = tagFilter.includes(path) ? tagFilter.filter(p => p !== path) : [...tagFilter, path];
+  const next = tagFilter.includes(path) ? tagFilter.filter(p => p !== path) : [...tagFilter, path];
+  const there = !list && !unsortedView && pickedThere();
+  if (!there) tagFilter = next;
   closeTagMenu({restoreFocus: false});
   closeReader({restoreFocus: false});
   clearSelection();
   // The filter belongs to the Lightbox home; from 待歸類 a tag goes there.
   if (list || unsortedView) location.hash = '#/home';
+  else if (there) void changeView({tagFilter: next});
   else renderLightboxWorkspace();
 }
 
@@ -2552,6 +2667,7 @@ async function routeLightbox(hash, revision, focus) {
     return;
   }
   if (list || unsortedView) tagFilter = [];
+  cardCount = pageSize;
   setBusy(true);
   $('status').textContent = '正在讀取…';
   try {
@@ -2581,6 +2697,8 @@ async function routeLightbox(hash, revision, focus) {
 async function openLightbox(action, data) {
   if (busy) return;
   setBusy(true);
+  cardCount = pageSize;
+  everything = false;
   openingLightbox = true;
   $('status').textContent = '正在開啟 Lightbox…';
   try {
@@ -2632,10 +2750,16 @@ $('home-link').addEventListener('click', () => {
 });
 
 $('clear-filters').addEventListener('click', () => {
-  tagFilter = [];
+  const searched = pickedThere() && tagFilter.length;
+  if (!searched) tagFilter = [];
   closeTagMenu({restoreFocus: false});
   clearSelection();
-  renderLightboxWorkspace();
+  if (searched) void changeView({tagFilter: []});
+  else renderLightboxWorkspace();
+});
+$('load-more-button').addEventListener('click', () => void loadMore());
+$('show-all').addEventListener('change', () => {
+  void changeView({everything: $('show-all').checked});
 });
 $('add-tag').addEventListener('click', () => openTagMenu('layer', $('add-tag')));
 $('selection-exit').addEventListener('click', clearSelection);

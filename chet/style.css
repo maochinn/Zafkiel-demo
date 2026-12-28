@@ -149,3 +149,7 @@ header.selecting{position:sticky;top:0;z-index:20;background:#1c0505;border-bott
 #asset-media .folder-media .folder-stills .still{height:104px}
 .folder-hint{display:block;padding:8px 14px 10px;background:#210909;border-top:1px solid #591c1c;color:var(--gold);font-size:13px;text-align:left}
 .lightbox-file p{white-space:pre-line}
+/* Reading a Lightbox page by page. When more cards arrive the browser holds a card in place, not the foot of the sidebar or what follows the cards: those move down, and it would run on to the end. */
+.show-all{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px;cursor:pointer}.show-all input{width:20px;height:20px;min-height:0;accent-color:var(--gold)}.show-all span{color:var(--muted)}
+.paged aside,.paged .asset-grid~*{overflow-anchor:none}.load-more{display:flex;justify-content:center;padding:26px 0}.load-more button{min-height:44px;padding:8px 24px;border:1px solid var(--line);color:var(--gold)}.load-more button:hover:not(:disabled){background:var(--hover)}
+.show-all[hidden],.load-more[hidden]{display:none}
