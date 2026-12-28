@@ -215,7 +215,7 @@ async function readStage(sources) {
 
 function setBusy(value) {
   busy = value;
-  for (const input of document.querySelectorAll('input,textarea,button')) input.disabled = value;
+  for (const input of document.querySelectorAll('input,textarea,button')) input.disabled = value || input.dataset.unavailable === 'true';
   updateControls();
 }
 
@@ -405,15 +405,20 @@ function fallbackArt() {
 }
 
 function materialUrl(asset, material) {
-  if (lightbox && (material.url || material.kind !== 'image')) return material.url || '';
+  // Only a picture nobody looked at yet is tried without the server having offered it.
+  if (lightbox && (material.url || material.kind !== 'image' || material.available !== undefined)) return material.url || '';
   if (!token || typeof material.locator !== 'string' || !material.locator.trim()) return '';
   return `/api/chet/material?asset=${encodeURIComponent(asset.id)}&path=${encodeURIComponent(material.locator)}&token=${encodeURIComponent(token)}`;
 }
 
 // Materials with more to show than a name: a video, a folder with its file count, or anything on a drive
 // that is not connected. Where the backend sends none of these, cards stay as they were.
+// `available` is false for what is not there now (`missing` says whether that is the drive or the file),
+// and null for what the server has not looked at yet: see look().
 const isFolderListed = m => m.files !== undefined && m.available !== false;
-const hasMedia = m => Boolean(lightbox) && (m.kind === 'video' || m.available === false || isFolderListed(m));
+const isWaiting = m => m.available === null;
+const hasMedia = m => Boolean(lightbox) && (m.kind === 'video' || m.available === false || isFolderListed(m)
+  || (m.kind === 'folder' && m.available !== undefined));
 
 function coverMaterial(asset) {
   return firstImageMaterial(asset) || (asset.materials || []).find(hasMedia) || null;
@@ -423,57 +428,84 @@ const fileType = m => m.name.split('.').at(-1).toUpperCase();
 
 // Why this material is shown in words instead of as itself; empty while it can still be shown.
 function blockedReason(material, url) {
-  if (material.available === false) return '硬碟沒接上';
-  if (!failedMedia.has(url)) return '';
-  return material.kind === 'video' ? `瀏覽器無法播放 ${fileType(material)}` : '目前無法讀取這份素材';
+  if (material.available === false) {
+    return material.missing !== 'file' ? '硬碟沒接上' : material.kind === 'folder' ? '找不到資料夾' : '找不到檔案';
+  }
+  if (failedMedia.has(url)) return material.kind === 'video' ? `瀏覽器無法播放 ${fileType(material)}` : '目前無法讀取這份素材';
+  // The server looked and offers nothing: a link, say, or a file it may not read.
+  return material.available && !url && material.kind !== 'file' && !isFolderListed(material) ? '目前無法讀取這份素材' : '';
 }
 
 function blockedHelp({source, url}) {
-  const help = source.available === false ? '存放這份素材的硬碟沒有接上。接上後重新整理，就能在這裡看。'
-    : source.kind === 'video' ? `瀏覽器無法播放這個 ${fileType(source)} 檔。請用電腦上的播放器打開。`
+  const help = isWaiting(source) ? '正在讀取…'
+    : source.available === false && source.missing === 'file'
+      ? `${blockedReason(source)}。可能搬走了、改了名字，或這個代號現在是另一顆硬碟。`
+    : source.available === false ? '存放這份素材的硬碟沒有接上。接上後重新打開這張卡，就能在這裡看。'
+    : source.kind === 'video' && failedMedia.has(url) ? `瀏覽器無法播放這個 ${fileType(source)} 檔。請用電腦上的播放器打開。`
     : blockedReason(source, url);
   return source.locator ? `${help}\n位置：${source.locator}` : help;
 }
 
-// One material as the shared thumbnail and viewer take it. `source` is the backend's own record.
-function mediaItem(owner, source, index) {
-  const url = materialUrl(owner, source);
-  return {material: source, source, owner, index, url, lazy: true,
-    get previewKind() { return blockedReason(source, url) ? 'file' : source.kind; }};
+// One material as the shared thumbnail and viewer take it. `source` is the backend's own record, read
+// anew each time: a look fills it in, and the pages of a folder arrive one by one.
+function mediaItem(owner, index, source, more) {
+  return {owner, index, lazy: true, ...more,
+    get source() { return source(); },
+    get material() { return source(); },
+    get url() { return materialUrl(owner, source()); },
+    get andMore() { return Boolean(more?.folder?.more); },
+    get previewKind() { return isWaiting(source()) || blockedReason(source(), this.url) ? 'file' : source().kind; }};
 }
 
-// The pictures and videos in a folder. The first takes the folder's own key, so opening the folder's
-// tile, which the viewer itself never shows, starts there. Cover and removal act on the card's materials.
-function folderMedia({source, owner, index}) {
-  return (source.items || []).filter(m => m.kind === 'image' || m.kind === 'video').map((m, at) => Object.assign(
-    mediaItem(owner, m, index), {key: at ? `${index}/${at}` : String(index), canCover: false, canRemove: false},
-  ));
+// The pictures and videos in a folder. A server says how many there are (`media`) and sends them by
+// pages; one that has not come is blank until the viewer gets there.
+// The first takes the folder's own key, so opening the folder's tile, which the viewer itself never
+// shows, starts there. Cover and removal act on the card's materials.
+const blank = {kind: 'image', name: '', available: null};
+const mediaIn = folder => folder.media === undefined ? (folder.items || []).filter(m => m.kind === 'image' || m.kind === 'video') : folder.items;
+const mediaCount = folder => folder.media ?? mediaIn(folder).length;
+function folderMedia({source: folder, owner, index}, limit = Infinity) {
+  const inside = mediaIn(folder);
+  return Array.from({length: Math.min(limit, mediaCount(folder))}, (_, at) => mediaItem(owner, index, () => inside[at] || blank,
+    {folder, at, key: at ? `${index}/${at}` : String(index), canCover: false, canRemove: false}));
 }
 
-// The same video can be on a card, in the opened card and in the viewer; all of them learn what became of it.
-const stills = new WeakMap();
+// The same video can be on a card, in the opened card and in the viewer; all of them learn what became
+// of it. Each thing on the page that shows a material draws itself anew when that material or its URL is
+// in `changed`.
+const views = new WeakMap();
+function redraw(changed) {
+  for (const node of document.querySelectorAll('.still, .folder-face, #asset-media .material-open')) {
+    if (node.isConnected) views.get(node)?.(changed);
+  }
+}
+
 function learned(set, url) {
   set.add(url);
-  for (const box of document.querySelectorAll('.still')) stills.get(box)?.(url);
+  redraw(new Set([url]));
 }
 
 function still(item, onChange = () => {}) {
   const box = el('span', 'still');
+  let drawn;
   const draw = () => {
-    const reason = blockedReason(item.source, item.url) || (soundOnly.has(item.url) ? '瀏覽器顯示不出畫面' : '');
-    const preview = composerMod.materialThumbnail(document, {...item, previewKind: reason ? 'file' : item.previewKind});
+    const {source, url, previewKind} = item, waiting = isWaiting(source);
+    const reason = blockedReason(source, url) || (soundOnly.has(url) ? '瀏覽器顯示不出畫面' : '');
+    if (drawn === (drawn = [waiting, reason, url].join('\n'))) return;
+    if (waiting) return box.replaceChildren(el('span', 'preview-play', source.kind === 'video' ? '▶' : '…'));
+    const preview = composerMod.materialThumbnail(document, {...item, previewKind: reason ? 'file' : previewKind});
     box.replaceChildren(preview);
     if (reason) return box.append(el('span', 'still-note', reason));
-    if (item.previewKind === 'video') {
+    if (previewKind === 'video') {
       box.append(el('span', 'preview-play', '▶'));
       preview.addEventListener('loadedmetadata', () => {
-        if (!preview.videoWidth) learned(soundOnly, item.url);
+        if (!preview.videoWidth) learned(soundOnly, url);
       });
     }
-    preview.addEventListener('error', () => learned(failedMedia, item.url), {once: true});
+    preview.addEventListener('error', () => void couldNotShow(item, url, preview.error), {once: true});
   };
-  stills.set(box, url => {
-    if (url !== item.url) return;
+  views.set(box, changed => {
+    if (!changed.has(item.source) && !changed.has(item.url)) return;
     draw();
     onChange();
   });
@@ -481,49 +513,290 @@ function still(item, onChange = () => {}) {
   return box;
 }
 
-function folderFace(item) {
+const fileCount = folder => `${folder.files.toLocaleString('en-US')}${folder.more ? '+' : ''} 個檔案${folder.nested ? '（含子資料夾）' : ''}`;
+
+function folderFace(item, onChange = () => {}) {
   const folder = item.source;
   const face = el('span', 'folder-face');
   const label = el('span', 'folder-label');
   const mark = el('span', 'folder-mark');
   mark.innerHTML = composerMod.icon('folder');
   const count = el('span', 'folder-count');
+  const grid = el('span', 'folder-stills'), place = el('small', 'folder-place', folder.locator);
   label.append(mark);
   if (folder.name !== item.owner.title) label.append(el('strong', '', folder.name));
   label.append(count);
-  const media = isFolderListed(folder) ? folderMedia(item) : [];
-  const shown = media.slice(0, 4);
-  const trouble = () => !shown.length ? '' : shown.every(s => failedMedia.has(s.url)) ? '無法播放'
-    : shown.every(s => failedMedia.has(s.url) || soundOnly.has(s.url)) ? '顯示不出畫面' : '';
+  let shown = [];
+  const trouble = () => !shown.length ? ''
+    : shown.every(s => failedMedia.has(s.url)) ? shown.some(s => s.source.kind === 'video') ? '無法播放' : '無法讀取'
+    : shown.every(s => failedMedia.has(s.url) || soundOnly.has(s.url)) ? '顯示不出畫面'
+    : shown.every(s => s.source.available === false) ? '找不到' : '';
   const describe = () => {
-    count.textContent = !isFolderListed(folder) ? blockedReason(folder)
-      : `${folder.files} 個檔案` + (trouble() && ` · ${media.length > shown.length ? `前 ${shown.length} 個` : '瀏覽器'}${trouble()}`);
+    const wrong = trouble();
+    count.textContent = isWaiting(folder) ? '正在讀取…' : !isFolderListed(folder) ? blockedReason(folder, '')
+      : fileCount(folder) + (wrong && ` · ${mediaCount(folder) > shown.length ? `前 ${shown.length} 個` : ['找不到', '無法讀取'].includes(wrong) ? '' : '瀏覽器'}${wrong}`);
+    onChange();
   };
-  describe();
-  if (shown.length) {
-    const grid = el('span', 'folder-stills');
-    grid.append(...shown.map(s => still(s, describe)));
-    face.append(grid);
-  } else label.append(el('small', 'folder-place', folder.locator));
-  face.append(label);
+  const draw = () => {
+    const first = isFolderListed(folder) ? folderMedia(item, 4) : [];
+    if (first.length !== shown.length) {
+      shown = first;
+      grid.replaceChildren(...shown.map(s => still(s, describe)));
+    }
+    face.replaceChildren(...shown.length ? [grid, label] : [label]);
+    if (shown.length) place.remove();
+    else label.append(place);
+    describe();
+  };
+  views.set(face, changed => changed.has(folder) && draw());
+  draw();
   return face;
+}
+
+// ---- What the server knows of the files themselves --------------------------------------------------
+// Opening a Lightbox leaves the videos and folders on it unread, `available: null`. The page asks about
+// each when it is about to show it, once more when it could not be shown, and about all of a card when
+// that is opened, so a drive that is connected later is found then.
+
+// By card and path, what the server last said: a new answer about the same Lightbox does not ask again.
+// All of it, and what waits to be asked, is about one opening of one Lightbox.
+let looks = new Map(), openingLightbox = false;
+// How often the server has sent the whole Lightbox, which says anew which drives are away.
+let sent = 0;
+// The materials of which the last one said more than that they are unread: that the drive is away, or where
+// a picture is. What the page adds from memory is not in here.
+let told = new WeakSet();
+// The address each file was given another try at, because it had become another file than the one that failed.
+const retried = new Map();
+// Addresses called unplayable without a try, because the file kept changing. Opening a card tries them.
+const untried = new Set();
+const lookKey = (asset, material) => asset.id + '\n' + material.locator;
+const lookQueue = new Map();
+function forgetLooks() {
+  const left = [...lookQueue.values()];
+  looks = new Map();
+  lookQueue.clear();
+  failedMedia.clear();
+  soundOnly.clear();
+  retried.clear();
+  untried.clear();
+  for (const {told} of left) for (const resolve of told) resolve(null);
+}
+const maxFileLooks = 50, maxFolderLooks = 4, folderPage = 100;
+let looking = new Set();  // what the running request asks
+
+// Ask about one material of a card, or one file in a folder on it. `from` asks for a page of a folder's
+// files; without it a folder gives its count and first four. Resolves to the server's answer, or to null
+// when it is no answer about what is open now.
+function look(asset, material, {from, dropped = false} = {}) {
+  if (prototypeMode) return Promise.resolve(null);
+  const key = [lookKey(asset, material), from].join('\n');
+  const entry = lookQueue.get(key) || {asset, material, from, looks, dropped: true, told: []};
+  entry.dropped &&= dropped;
+  lookQueue.set(key, entry);
+  void sendLooks();
+  return new Promise(resolve => entry.told.push(resolve));
+}
+
+async function sendLooks() {
+  if (looking.size) return;
+  looking.add('');
+  await null;  // what is asked together goes together
+  try {
+    while (lookQueue.size) {
+      const all = [...lookQueue], files = all.filter(([, entry]) => entry.material.kind !== 'folder');
+      // A folder can take seconds to list. The files on screen do not wait for it.
+      const batch = files.length ? files.slice(0, maxFileLooks) : all.slice(0, maxFolderLooks);
+      looking = new Set(batch.map(([key]) => key));
+      for (const key of looking) lookQueue.delete(key);
+      const entries = batch.map(([, entry]) => Object.assign(entry, {sent}));
+      let answers;
+      try {
+        answers = (await post('look', {items: entries.map(({asset, material, from}) => ({asset: asset.id, path: material.locator, from}))})).items;
+      } catch {
+        answers = entries.map(() => ({available: true}));
+      }
+      const changed = new Set();
+      entries.forEach((entry, at) => {
+        const answer = isOutdated(entry) ? null : answers[at];
+        if (!isOutdated(entry)) learnLook(entry, answer, changed);
+        for (const resolve of entry.told) resolve(answer);
+      });
+      await null;  // who asked because of a failure notes that before the file is drawn again
+      redraw(changed);
+      refreshViewer();
+    }
+  } finally { looking = new Set(); }
+}
+
+// A file can be on a card twice, by itself and in a folder. What is known of it goes to every place that
+// the open Lightbox has it in, never to an object that a save has since replaced.
+function apply(assetId, locator, news, changed) {
+  for (const material of lightbox.current?.assets.find(a => a.id === assetId)?.materials || []) {
+    for (const each of [material, ...material.items || []]) {
+      if (each?.locator === locator) { Object.assign(each, news); changed.add(each); }
+    }
+  }
+}
+
+const onCard = (asset, locator) => lightbox.current?.assets.find(a => a.id === asset.id)?.materials.find(m => m.locator === locator);
+
+// Since this was asked another Lightbox was opened, or a save told of this material.
+function isOutdated({asset, material, looks: asked, sent: before}) {
+  if (asked !== looks) return true;
+  const now = onCard(asset, material.locator);
+  return before !== sent && Boolean(now) && told.has(now);
+}
+
+function learnLook({asset, material, from, sent: before = sent}, answer, changed) {
+  const {locator} = material, key = lookKey(asset, material);
+  const nothing = {url: undefined, missing: undefined, files: undefined, more: undefined, nested: undefined, media: undefined, listing: undefined, items: undefined};
+  // No answer means that the server does not take it for one of this card's any more.
+  const news = {...nothing, ...answer || {available: true}};
+  if (news.items) {
+    // The pages of one listing go into one array, which the page's own items keep reading. When the
+    // folder has changed, the earlier pages no longer fit.
+    const known = looks.get(key), pages = known?.items || [];
+    // The grid's short look at a folder came after the opened card's whole one.
+    if (from === undefined && known?.items) return;
+    from ??= 0;
+    const anew = Boolean(known?.items) && known.listing !== news.listing;
+    if (anew) pages.length = 0;
+    news.items.forEach((item, at) => { pages[from + at] = item; changed.add(item); });
+    const {items} = news;
+    news.items = pages;
+    apply(asset.id, locator, news, changed);
+    for (const item of items) {
+      const {locator, available, url, mime} = item;
+      if (isOutdated({asset, material: {locator}, looks, sent: before})) {
+        const direct = onCard(asset, locator);
+        Object.assign(item, {available: direct.available ?? true, missing: direct.missing, url: materialUrl(asset, direct)});
+        continue;
+      }
+      const file = {available, missing: undefined, url, ...mime && {mime}};
+      apply(asset.id, locator, file, changed);
+      looks.set(lookKey(asset, {locator}), file);
+    }
+    if (anew && from) void look(asset, material, {from: 0});
+  } else apply(asset.id, locator, news, changed);
+  if (answer) looks.set(key, news);
+  else looks.delete(key);
+  if (news.missing !== 'drive') return;
+  for (const folder of lightbox.current?.assets.find(a => a.id === asset.id)?.materials || []) {
+    if (folder.items?.some(item => item.locator === locator)) learnLook({asset, material: folder}, answer, changed);
+  }
+}
+
+let nearScreen;
+const nearby = new WeakMap();
+function lookWhenNear(node, {owner, source}) {
+  if (!isWaiting(source)) return;
+  if (!window.IntersectionObserver) return void look(owner, source);
+  nearScreen ??= new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      const {owner, source} = nearby.get(target), key = lookKey(owner, source) + '\n';
+      if (!isWaiting(source)) nearScreen.unobserve(target);
+      else if (isIntersecting) void look(owner, source, {dropped: true});
+      else if (lookQueue.get(key)?.dropped) lookQueue.delete(key);  // scrolled past before it was asked
+    }
+  }, {rootMargin: '200px'});
+  nearby.set(node, {owner, source});
+  nearScreen.observe(node);
+}
+
+function lookAtCard(asset) {
+  for (const material of asset.materials) {
+    // A picture the server offered from the start, or any material of the demo.
+    if (material.available === undefined && !failedMedia.has(material.url)) continue;
+    if (material.kind === 'folder') {
+      void look(asset, material, {from: 0});
+      // The other pages come only when the viewer gets there. What could not be shown on them leaves its
+      // place empty, so its page is asked for again then.
+      material.items?.forEach((item, at) => {
+        if (at >= folderPage && (!item.url || failedMedia.has(item.url))) delete material.items[at];
+      });
+    } else if (!material.url || failedMedia.has(material.url)) void look(asset, material);
+  }
+  const again = new Set(untried);
+  untried.clear();
+  for (const url of again) failedMedia.delete(url);
+  redraw(again);
+}
+
+// The browser says only that it failed. Ask whether the file can still be read: if so, this is a format
+// it cannot show, unless the reading itself broke off.
+// `shown` is the address that failed. The item may stand for another file by now.
+async function couldNotShow({owner, source, url}, shown, error) {
+  if (url !== shown) return;
+  if (prototypeMode) return learned(failedMedia, url);  // no server to ask
+  const changed = new Set(), key = lookKey(owner, source), tell = news => {
+    apply(owner.id, source.locator, news, changed);
+    redraw(changed);
+  };
+  tell({available: null});
+  const answer = await look(owner, source);
+  if (!answer?.url) return;
+  changed.add(url);
+  if (error?.code === 2) return tell({url: undefined}), refreshViewer();
+  // Another file is there than the one that failed. It gets a try of its own, but what comes after that
+  // one does not: a file that is still being written is another one each time.
+  if (answer.url !== url && retried.get(key) !== url) retried.set(key, answer.url);
+  else {
+    for (const failed of [url, answer.url]) failedMedia.add(failed);
+    if (answer.url !== url) untried.add(answer.url);
+  }
+  tell({});
+  refreshViewer();
+}
+
+// What the viewer shows now, the material it had then, and how it looked when it was last drawn.
+let viewing = null;
+// `gallery` is what the viewer goes through. A place there is a material of the card, which can be a folder
+// that cannot be listed, or the file `at` a position in a folder. All else is read from it anew each time.
+const appearance = item => {
+  const gallery = readerGallery(currentCard()).filter(inViewer);
+  return [item.previewKind, item.url, blockedHelp(item), gallery.map(({index, at}) => `${index}/${at ?? ''}`), gallery.some(each => each.andMore)].join('\n');
+};
+
+function refreshViewer() {
+  if (!viewing || !reader.lightbox.active) return;
+  const now = appearance(viewing.item);
+  if (now === viewing.drawn) return;
+  viewing.drawn = now;
+  reader.lightbox.update(readerGallery(currentCard()));
+}
+
+// The viewer calls this for each item it goes to, and for the one it is on when its list is a new one.
+function showInViewer(item) {
+  const {owner, source, folder, at} = item, before = viewing;
+  viewing = {item, source, drawn: appearance(item)};
+  if (source !== blank && before?.source === source) return;
+  if (folder?.media !== undefined) {
+    const unread = [at, (at + 1) % folder.media, (at || folder.media) - 1].find(n => !folder.items[n]);
+    const from = unread - unread % folderPage;
+    if (unread !== undefined && !looking.has(lookKey(owner, folder) + '\n' + from)) void look(owner, folder, {from});
+  }
+  if (source !== blank && source.available !== undefined && !source.url) void look(owner, source, source.kind === 'folder' ? {from: 0} : {});
 }
 
 function cardArt(asset) {
   const material = coverMaterial(asset);
   if (!material || !token) return fallbackArt();
   if (hasMedia(material)) {
-    const item = mediaItem(asset, material, asset.materials.indexOf(material));
+    const item = mediaItem(asset, asset.materials.indexOf(material), () => material);
     const art = material.kind === 'folder' ? folderFace(item) : still(item);
     art.classList.add('card-art');
+    lookWhenNear(art, item);
     return art;
   }
+  const url = materialUrl(asset, material);
+  if (!url) return fallbackArt();
   const img = el('img', 'card-art');
   img.setAttribute('loading', 'lazy');
   img.decoding = 'async';
   img.alt = '';
   // The demo backend hands a ready display URL; real servers stream the file through /material.
-  img.src = materialUrl(asset, material);
+  img.src = url;
   img.addEventListener('error', () => {
     img.replaceWith(fallbackArt());
   }, {once: true});
@@ -866,18 +1139,30 @@ function useLightboxWording() {
 function noteLightbox(result) {
   if (!result?.lightbox) return;
   const {recent: boxes, current} = result.lightbox;
+  // A copy of a Lightbox has the same cards. What was seen for one is not taken for the other.
+  if (openingLightbox || current?.path !== lightbox?.current?.path) forgetLooks();
   if (current) {
     const active = new Set(current.assets.filter(a => a.state === 'active').map(a => a.id));
     current.unsorted = current.unsorted.filter(id => active.has(id));
     for (const tag of current.tags) tag.count = tag.members.filter(id => active.has(id)).length;
     current.activeCount = active.size;
   }
+  sent += 1;
+  told = new WeakSet();
   lightbox = {
     draftEpoch: result.lightbox.draftEpoch,
     recent: boxes,
     current: current && {...current, tags: current.tags.map(t => ({...t, members: new Set(t.members)})), unsorted: new Set(current.unsorted)},
   };
   tagFilter = tagFilter.filter(path => lightbox.current?.tags.some(t => t.path === path));
+  for (const asset of looks.size || looking.size ? lightbox.current?.assets || [] : []) {
+    for (const material of asset.materials) {
+      if (material.missing || (material.kind === 'image' && material.url)) told.add(material);
+      // The server speaks anew of drives and pictures. It knows no more of the rest than it did.
+      const known = looks.get(lookKey(asset, material));
+      if (known && (isWaiting(material) || (material.available === undefined && known.available && (known.url || !material.url)))) Object.assign(material, known);
+    }
+  }
 }
 
 const tagAt = path => lightbox.current.tags.find(t => t.path === path);
@@ -1195,6 +1480,7 @@ function openReader(assetId, returnFocus) {
   cardReturnFocus = returnFocus;
   photoHistory = new composerMod.ActionHistory(refreshHistory);
   reader.render();
+  lookAtCard(currentCard());
   refreshHistory();
   $('asset-page').scrollTop = 0;
   document.querySelector('header').inert = document.querySelector('.layout').inert = true;
@@ -1287,20 +1573,36 @@ async function saveCard(asset, title, body, additions) {
     }
   }
   const data = {id:asset.id, title, body};
-  if (additions.length) Object.assign(data, {materials:[...asset.materials, ...additions], coverIndex:asset.coverIndex});
+  if (additions.length) Object.assign(data, {materials:[...asset.materials.map(toSave), ...additions], coverIndex:asset.coverIndex});
   return changeLightbox('lightbox/update-asset', data, () => '資產已保存。', {keepSelection:true});
 }
+
+// A folder's listing can be long, and the server has it.
+const toSave = ({items, ...material}) => material;
 
 function readerGallery(asset) {
   return asset.materials.flatMap((m, index) => {
     const name = m.name || folderName(m.locator || '') || '檔案';
-    const url = materialUrl(asset, m);
     const image = m.kind === 'image' || (!lightbox && imageExtRe.test(name));
-    const material = {...m, name, mime:url.match(/^data:([^;,]+)/)?.[1] || m.mime};
-    const item = {material, source:m, index, url, owner:asset, key:String(index), listed:true, lazy:true,
-      get previewKind() { return blockedReason(m, url) ? 'file' : image ? 'image' : m.kind === 'video' && hasMedia(m) ? 'video' : 'file'; }};
+    const item = {source:m, index, owner:asset, key:String(index), listed:true, lazy:true, isPicture:image,
+      get url() { return materialUrl(asset, m); },
+      get material() { return {...m, name, mime:this.url.match(/^data:([^;,]+)/)?.[1] || m.mime}; },
+      get previewKind() {
+        return isWaiting(m) || blockedReason(m, this.url) ? 'file' : image ? 'image' : m.kind === 'video' && hasMedia(m) ? 'video' : 'file';
+      }};
     return isFolderListed(m) ? [item, ...folderMedia(item)] : [item];
   });
+}
+
+function inViewer({owner, index, source, folder, previewKind, url}) {
+  const asset = currentCard();
+  const material = asset?.materials[index];
+  if (!material || owner !== asset || (folder ? folder !== material : source !== material)) return false;
+  if (previewKind === 'file') return Boolean(blockedReason(source, url)) || (isWaiting(source) && ['image', 'video'].includes(source.kind));
+  if (!url || url !== materialUrl(asset, source)) return false;
+  if (!lightbox) return previewKind === 'image';
+  return ['image', 'video'].includes(previewKind) && source.kind === previewKind &&
+    (url.startsWith(`data:${previewKind}/`) || /^(blob:|\/api\/chet\/material\?)/.test(url));
 }
 
 async function changePicture(item, remove) {
@@ -1309,7 +1611,7 @@ async function changePicture(item, remove) {
   const next = remove ? materials.filter((_, i) => i !== item.index) : materials;
   const cover = remove ? next.indexOf(materials[coverIndex]) : item.index;
   const apply = async (materials, coverIndex, retryAction) => {
-    const saved = await changeLightbox('lightbox/update-asset', {id, materials, coverIndex},
+    const saved = await changeLightbox('lightbox/update-asset', {id, materials:materials.map(toSave), coverIndex},
       () => '資產已保存。', {keepSelection:true, retryAction});
     if (!saved && history.busy) throw Error($('status').textContent);
     return saved;
@@ -1338,14 +1640,40 @@ function canChange() {
   return Boolean(lightbox && openCardId) && !busy && !editorHome && currentCard()?.state !== 'trashed';
 }
 
+// What a tile of the opened card shows, says and does, now and each time more is known about its material.
 function decorateFolder(item, card, open) {
-  const inside = isFolderListed(item.source) ? folderMedia(item).length : 0;
-  const face = folderFace(item);
+  const folder = item.source, hint = el('span', 'folder-hint');
+  let face;
+  const describe = () => {
+    const inside = isFolderListed(folder) ? mediaCount(folder) : 0;
+    hint.textContent = inside ? `點開，左右切換${folder.more ? '其中' : '裡面的'} ${inside.toLocaleString('en-US')} 個圖片和影片` : '';
+    if (inside) open.append(hint);
+    else hint.remove();
+    // setBusy enables every other button again when a save ends.
+    open.dataset.unavailable = String(!inside);
+    open.disabled = busy || !inside;
+    open.setAttribute('aria-label', [`資料夾 ${folder.name}`, face?.querySelector('.folder-count').textContent, hint.textContent].filter(Boolean).join('，'));
+  };
   card.classList.add('folder-media');
+  face = folderFace(item, describe);
   open.replaceChildren(face);
-  open.disabled = !inside;
-  open.setAttribute('aria-label', `資料夾 ${item.source.name}，${face.querySelector('.folder-count').textContent}`);
-  if (inside) open.append(el('span', 'folder-hint', `點開，左右切換裡面的 ${inside} 個圖片和影片`));
+  describe();
+}
+
+function decorateFile(item, open) {
+  const number = open.querySelector('.preview-index');
+  const draw = () => {
+    // A picture that was looked at opens too: it is there after all, or the viewer says what is wrong.
+    const {source, url, previewKind} = item, looked = source.kind === 'image' && source.available === true;
+    const shown = hasMedia(source) || looked;
+    open.dataset.unavailable = String(!shown);
+    open.disabled = busy || !shown;
+    if (shown && !open.querySelector('.still')) open.replaceChildren(still(item), number);
+    const reason = blockedReason(source, url);
+    open.setAttribute('aria-label', `${previewKind === 'video' ? '放大播放影片' : looked && previewKind === 'image' ? '放大圖片' : '預覽檔案'} ${item.material.name}${reason && '，' + reason}`);
+  };
+  views.set(open, changed => (changed.has(item.source) || changed.has(item.url)) && draw());
+  draw();
 }
 
 function mountCardReader() {
@@ -1390,12 +1718,20 @@ function mountCardReader() {
     gallery:readerGallery,
     decorateMaterial(item,card,open) {
       const {material, source, url} = item;
-      if (open.dataset.kind === 'image') return;
-      open.disabled = !hasMedia(source);
-      if (source.kind === 'folder' && hasMedia(source)) decorateFolder(item, card, open);
-      else if (hasMedia(source)) {
-        open.replaceChildren(still(item), open.querySelector('.preview-index'));
+      if (open.dataset.kind === 'image') {
+        // The viewer, or another place that shows this picture, may find out first that it is gone.
+        views.set(open, changed => {
+          if (changed.has(item.source) && !isWaiting(item.source) && (item.url !== url || blockedReason(item.source, url))) decorateFile(item, open);
+        });
+        open.querySelector('img').addEventListener('error', () => {
+          if (prototypeMode) return;
+          decorateFile(item, open);
+          void couldNotShow(item, url);
+        }, {once:true});
+        return;
       }
+      if (source.kind === 'folder' && hasMedia(source)) decorateFolder(item, card, open);
+      else decorateFile(item, open);
       if (lightbox && url && (material.kind === 'file' || (material.kind === 'video' && !material.linked))) {
         const link = el('a', '', '下載');
         link.href = url;
@@ -1404,29 +1740,24 @@ function mountCardReader() {
       }
     },
     viewer:{
-      acceptMedia({owner, index, source, previewKind, url}) {
-        const asset = currentCard();
-        const material = asset?.materials[index];
-        if (!material || owner !== asset || (source !== material && !material.items?.includes(source))) return false;
-        if (previewKind === 'file') return Boolean(blockedReason(source, url));
-        if (!url || url !== materialUrl(asset, source)) return false;
-        if (!lightbox) return previewKind === 'image';
-        return ['image', 'video'].includes(previewKind) && source.kind === previewKind &&
-          (url.startsWith(`data:${previewKind}/`) || /^(blob:|\/api\/chet\/material\?)/.test(url));
-      },
+      acceptMedia:inViewer,
       fileHelp:blockedHelp,
       noPictureHelp:({source}) => '瀏覽器顯示不出這部影片的畫面，請用電腦上的播放器打開。' + (source.locator ? `位置：${source.locator}` : ''),
-      onPlayError({url}) {
-        learned(failedMedia, url);
+      onMediaError(item, url, error) {
+        if (item.url !== url) return false;
+        void couldNotShow(item, url, error);
         return true;
       },
+      onShowItem:showInViewer,
       onLeaveItem() {
+        viewing = null;
         if (retry.closest('.lightbox-toolbar')) retry.hidden = true;
       },
       canMutate:canChange,
       isCover:item=>item.index === currentCard()?.materials.indexOf(firstImageMaterial(currentCard())),
       onCover:item=>changePicture(item,false),
       onRemove:item=>changePicture(item,true),
+      undoOnFiles:true,
       onUndo:()=>photoHistory.run('undo'),
       onRedo:()=>photoHistory.run('redo'),
       isUndoAvailable:()=>canChange() && photoHistory.canUndo,
@@ -2250,9 +2581,10 @@ async function routeLightbox(hash, revision, focus) {
 async function openLightbox(action, data) {
   if (busy) return;
   setBusy(true);
+  openingLightbox = true;
   $('status').textContent = '正在開啟 Lightbox…';
   try {
-    const result = await post(action, data);
+    const result = await post(action, data).finally(() => { openingLightbox = false; });
     flash = result.created ? `已新建 Lightbox「${lightbox.current.name}」。用左側「加 tag」把庫疊進來。` : '';
     $('existing-path').value = '';
     $('new-lightbox-name').value = '';
