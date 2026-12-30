@@ -1380,10 +1380,21 @@ function applyCardSelection(id, {shift = false, fromCheck = true} = {}) {
     else selected.add(id);
     selectionAnchor = id;
   }
+  if (!selected.size) selectionAnchor = null;  // the next range starts anew
   wall.ticked = id;
   if (tagMenu?.mode === 'bulk' && selected.size === 0) closeTagMenu({restoreFocus: false});
   syncSelectionUi();
   if (tagMenu?.mode === 'bulk') renderTagMenu();
+}
+
+// A press on a card, by the pointer or by a key. It opens the card; once any card is ticked it ticks this one
+// instead, or takes its tick off, until nothing is ticked. A click with Shift, Ctrl or Cmd ticks even the first one.
+function pressCard(event, id, card) {
+  event.preventDefault();
+  if (event.repeat) return;  // a key held down is one press
+  const click = event.type === 'click', shift = click && event.shiftKey;
+  if (!selected.size && !(click && (shift || event.ctrlKey || event.metaKey))) return openReader(id, card);
+  applyCardSelection(id, {shift, fromCheck: !shift});
 }
 
 function positionTagMenu() {
@@ -2677,23 +2688,12 @@ function lightboxCard(asset) {
   });
   card.addEventListener('click', event => {
     if (busy || event.target.closest('button,a,summary,details')) return;
-    if (event.shiftKey) {
-      event.preventDefault();
-      applyCardSelection(asset.id, {shift: true, fromCheck: false});
-      return;
-    }
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault();
-      applyCardSelection(asset.id, {shift: false, fromCheck: true});
-      return;
-    }
-    openReader(asset.id, card);
+    pressCard(event, asset.id, card);
   });
   card.addEventListener('keydown', event => {
     if (busy || event.target !== card) return;
     if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      openReader(asset.id, card);
+      pressCard(event, asset.id, card);
     }
   });
 
@@ -3344,16 +3344,11 @@ function wallTile(pos) {
   tile.addEventListener('mousedown', event => { if (event.shiftKey) event.preventDefault(); });
   tile.addEventListener('click', event => {
     if (busy || !id() || event.target.closest('button,a,summary,details')) return;
-    if (event.shiftKey || event.ctrlKey || event.metaKey) {
-      event.preventDefault();
-      return applyCardSelection(id(), {shift: event.shiftKey, fromCheck: !event.shiftKey});
-    }
-    openReader(id(), tile);
+    pressCard(event, id(), tile);
   });
   tile.addEventListener('keydown', event => {
     if (busy || !id() || event.target !== tile || !['Enter', ' '].includes(event.key)) return;
-    event.preventDefault();
-    openReader(id(), tile);
+    pressCard(event, id(), tile);
   });
   return tile;
 }
