@@ -9,15 +9,18 @@
 const root = 'C:/ChetDemo';
 const parent = `${root}/分類庫`;
 const lightboxRoot = `${root}/Lightbox`;
-const storageKey = 'zafkiel.chet.demo.v2';
+// Every demo page opened as a file has the same storage, so each version with other samples has a key of its own. The
+// first time, it takes over what is under `olderKey`, which it never reads again and never writes.
+export const storageKey = 'zafkiel.chet.demo.v2.wall', olderKey = 'zafkiel.chet.demo.v2';
 const maxStorageChars = 4_000_000;
 const maxImageUrlChars = 650_000;
 const maxNoteMaterials = 50;
 const pageSize = 100;
 const maxFileBytes = 300 * 1024;
 
-const art = drawing => 'data:image/svg+xml,' + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 180" preserveAspectRatio="xMidYMid slice">'
+// `ratio` (width to height) cuts the picture to that shape; without it the picture has no size of its own.
+const art = (drawing, ratio) => 'data:image/svg+xml,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" ${ratio ? `width="${Math.round(ratio * 720)}" height="720" viewBox="${200 - ratio * 90} 0 ${ratio * 180} 180"` : 'viewBox="0 0 400 180"'} preserveAspectRatio="xMidYMid slice">`
   + '<rect width="400" height="180" fill="#d8bc96"/><circle cx="325" cy="35" r="19" fill="#f6dfb5"/>'
   + drawing + '</svg>');
 
@@ -103,13 +106,28 @@ ASSETS.push(...MEDIA_ASSETS);
 const largeDrive = 'F:/照片備份', unpluggedDrive = 'G:/沒接上的硬碟', runLength = 60;
 const EVENTS = ['京都', '街景', '海邊', '登山', '夜市', '家庭聚餐', '美術館', '貓', '沖繩', '工作參考'];
 const HILLS = ['#7ba5a0', '#8c9a73', '#c79353', '#748e7f', '#a14939', '#6e8982', '#c79c75', '#466b5d'];
+// The shapes photos come in, and which one the nth has.
+const SHAPES = [4 / 3, 4 / 3, 3 / 4, 16 / 9, 4 / 3, 3 / 2, 3 / 4], shapeOf = n => SHAPES[(n * 5 + Math.floor(n / 7)) % SHAPES.length];
+// The photos were taken in as many stays of a few days, one to six months apart, so the whole goes back 14 years.
+const daysBefore = [...Array(3000 / runLength).keys()].reduce((days, run) => [...days, (days.at(-1) ?? -30) + 30 + run * 53 % 150], []);
+const takenIn = (stay, n) => Date.UTC(2026, 6, 13, 3) - (daysBefore[stay] + Math.floor(n / (13 + stay % 9))) * 86_400_000 - n % (13 + stay % 9) * 37 * 60_000;
+// Three runs share their three stays, photo by photo, so those on the drive that is away are thinly spread over the
+// years and no stretch of time is without pictures. The last two runs have no third.
+const takenAt = n => {
+  const three = 3 * runLength, start = n - n % three, within = n % three;
+  const at = start + three > 3000 ? n : start + within % runLength * 3 + Math.floor(within / runLength);
+  return new Date(takenIn(Math.floor(at / runLength), at % runLength)).toISOString();
+};
+const SKIES = ['#d8bc96', '#b9cdd0', '#e3c7a8', '#8fa9b5', '#e0b08c', '#cfd3bb', '#6d7f92'];
+const sky = n => `<path fill="${SKIES[n % 7]}" d="M0 0H400V180H0Z"/><circle cx="${230 + n * 13 % 90}" cy="35" r="19" fill="#f6dfb5"/>`;
 const LARGE = Array.from({length: 3000}, (_, n) => {
   const run = Math.floor(n / runLength), wedding = n === 12 || n === 47 || (run === 21 && n % runLength < 34);
   const event = wedding ? '婚禮' : EVENTS[run % EVENTS.length], number = String(3000 - n).padStart(4, '0');
   const place = `${run % 3 === 2 ? unpluggedDrive : largeDrive}/${event}/IMG_${number}.svg`;
   const [far, near] = [HILLS[(n * 3 + run) % 8], HILLS[(n * 5 + run + 3) % 8]], top = 50 + n * 37 % 60;
-  const material = {kind: 'image', name: `IMG_${number}.svg`, locator: place, linked: true,
-    url: art(`<path fill="${far}" d="M0 ${top} Q${90 + n % 120} ${top - 40} 220 ${top + 12} T400 ${top - 8} V180 H0Z"/><path fill="${near}" d="M0 ${top + 52} Q140 ${top + 8} 260 ${top + 48} T400 ${top + 34} V180 H0Z"/>`)};
+  const material = {kind: 'image', name: `IMG_${number}.svg`, locator: place, linked: true, ratio: shapeOf(n),
+    ...n % 113 !== 9 && {taken: {at: takenAt(n), by: 'photo'}},
+    url: art(sky(run) + `<path fill="${far}" d="M0 ${top} Q${90 + n % 120} ${top - 40} 220 ${top + 12} T400 ${top - 8} V180 H0Z"/><path fill="${near}" d="M0 ${top + 52} Q140 ${top + 8} 260 ${top + 48} T400 ${top + 34} V180 H0Z"/>`, shapeOf(n))};
   const note = n % 50 === 7;  // a note without a file
   return {id: `dddddddd-dddd-4ddd-8ddd-${String(n + 1).padStart(12, '0')}`, event, pick: n % 37 === 5,
     title: note ? `${event}筆記 ${number}` : `${event} ${number}`, body: note ? '只有文字，沒有素材。' : '',
@@ -117,7 +135,136 @@ const LARGE = Array.from({length: 3000}, (_, n) => {
 });
 const largeStart = ASSETS.length;
 ASSETS.push(...LARGE.map(({id, title, body, materials}) => ({id, title, body, materials})));
-const mediaByLocator = new Map([...MEDIA_ASSETS, ...LARGE].flatMap(asset => asset.materials).map(m => [m.locator, m]));
+
+// 海邊旅程: a trip with one file per card. Every name and place is made up.
+// `ratio` is width to height. `taken.at` is an instant; `by` is what says so: the photo itself, or only the video's container. A file
+// without `taken` has no time of its own, whatever date its name has.
+// The camera names its videos by Taiwan time, 15 hours ahead of the place they were taken in.
+const cameraDrive = 'H:/示範旅行碟/Camera01', awayDrive = 'J:/沒接上的旅行碟/Camera02', albumFolder = 'C:/ChetDemo/旅程相簿';
+const local = (day, minutes, seconds = 0) => Date.UTC(2026, 6, day, 7, minutes, seconds);
+const every = (count, minutes, step) => Array.from({length: count}, (_, n) => minutes + n * step);
+const clip = (at, more, n = 0) => {
+  const name = `DEMO_${new Date(at + 8 * 3600_000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_')}.mp4`;
+  const url = [VIDEOS.sea, VIDEOS.train, VIDEOS.lantern][n % 3], away = n % 4 === 3;
+  return {kind: 'video', name, locator: `${away ? awayDrive : cameraDrive}/${name}`, url: away ? '' : url, mime: 'video/mp4', linked: true, ratio: 16 / 9,
+    ...away && {available: false}, taken: {at: new Date(at).toISOString(), by: 'container'}, ...more};
+};
+const photoArt = n => art(sky(Math.floor(n / 9)) + `<path fill="${HILLS[n * 5 % 8]}" d="M0 ${70 + n * 23 % 40} Q${80 + n * 31 % 160} ${20 + n * 17 % 50} 240 ${80 + n % 30} T400 ${60 + n * 7 % 40} V180 H0Z"/><path fill="${HILLS[(n * 3 + 2) % 8]}" d="M0 ${120 + n * 11 % 30} Q160 ${90 + n * 13 % 40} 400 ${125 + n % 25} V180 H0Z"/>`, shapeOf(n));
+const photo = (name, n, at) => ({kind: 'image', name, locator: `${albumFolder}/${name}`, url: photoArt(n), linked: true, ratio: shapeOf(n),
+  ...at && {taken: {at: new Date(at).toISOString(), by: 'photo'}}});
+const clips = [
+  ...every(9, 600, 90).map(m => local(18, m)),
+  ...every(7, 310, 20).map(m => local(19, m)),
+  ...[485, 500, 530, 550, 572, 605, 628, 659, 660].map(m => local(19, m)),
+  ...every(22, 680, 33).map(m => local(19, m)),
+  ...every(12, 480, 50).map(m => local(20, m)),
+].map((at, n) => clip(at, {}, n));
+// Two phones took the photos in turn, so the order of their names is not the order of their times. Two photos share a second.
+const morning = Array.from({length: 72}, (_, n) => local(19, 480, Math.round((n === 11 ? 10 : n) * 10799 / 71)));
+const snaps = [
+  ...every(30, 610, 24).map(m => local(18, m)), ...morning, ...every(21, 660, 28).map(m => local(19, m)), ...every(40, 450, 19).map(m => local(20, m)),
+].map((at, n) => photo(n % 2 ? `PIC_A_${String(412 + n)}.jpg` : `PIC_B_${String(1087 + n)}.jpg`, n, at));
+const timeless = [...[1, 2, 3, 4, 5].map(n => photo(`SCAN_2026-07-19_0${n}.jpg`, 200 + n)), clip(local(19, 0), {name: 'DEMO_NOCLOCK_01.mp4', locator: `${cameraDrive}/DEMO_NOCLOCK_01.mp4`, taken: undefined})];
+
+// What may not be read is left out here, before there is a card, a number or a count, so nothing after this
+// line can tell that it exists: no answer, total, neighbour or error.
+const readable = material => !material.withheld;
+const secret = clip(local(19, 510), {withheld: true});
+// This one is the only file of its day.
+const secretDay = photo('PIC_C_2001.jpg', 303, local(16, 600));
+secretDay.withheld = true;
+const SCENES = [[18, 1440, '抵達日'], [19, 540, '白帆碼頭'], [19, 660, '藍鯨市場'], [19, 1080, '星砂步道'], [19, 1440, '橘丘夜景'], [20, 1440, '回程']];
+const sceneOf = ({taken}) => taken && SCENES.find(([day, until]) => Date.parse(taken.at) < local(day, until))[2];
+const TRIP = [...timeless, ...[...clips, secret, ...snaps].filter(readable).sort((a, b) => a.taken.at < b.taken.at ? -1 : 1)].map((material, n) => {
+  const scene = sceneOf(material);
+  return {id: `eeeeeeee-eeee-4eee-8eee-${String(n + 1).padStart(12, '0')}`, scene, pick: n % 9 === 4,
+    title: `${scene || '還沒整理'} ${String(n + 1).padStart(3, '0')}`, body: '', materials: [material]};
+}).reverse();
+
+// 第六顆硬碟: the drive the videos are on, as it was catalogued: cards of several files, and folders whose files
+// have no card. Some of its files are in 海邊旅程 too.
+const folderOf = (name, items) => { const shown = items.filter(readable); return {kind: 'folder', name, locator: `${cameraDrive}/${name}`, files: shown.length, items: shown, linked: true}; };
+const DRIVE = [
+  ['碼頭一早', '早上的兩段影片和一張木棧道。', [clips[16], clips[17], photo('BOARDWALK_01.jpg', 301, local(19, 490))]],
+  ['分開的兩件', '一段船的影片、一張地圖，不是同一天。', [clip(local(22, 600), {name: 'CLUE_BOAT.mp4', locator: `${cameraDrive}/CLUE_BOAT.mp4`}), photo('CLUE_MAP.jpg', 302, local(21, 540))]],
+  ['市場的攤位', '', [snaps[60], secretDay]],
+  ['Camera01 其他影片', '整個資料夾連進來。', [folderOf('其他影片', [...clips.slice(-6), secret, ...every(5, 600, 45).map((m, n) => clip(local(23, m), {}, n * 4))])]],
+  ['還沒看的資料夾', '在沒接上的硬碟裡。', [{kind: 'folder', name: '還沒看', locator: `${awayDrive}/還沒看`, url: '', available: false, linked: true}]],
+].map(([title, body, materials], n) => ({id: `ffffffff-ffff-4fff-8fff-${String(n + 1).padStart(12, '0')}`, title, body, materials: materials.filter(readable)}));
+const tripStart = ASSETS.length, driveStart = tripStart + TRIP.length;
+ASSETS.push(...TRIP.map(({id, title, body, materials}) => ({id, title, body, materials})), ...DRIVE);
+// What the trip is made of, for a test that works out by itself what a search must find.
+export const tripSample = {trip: TRIP, drive: DRIVE};
+const indicesOf = pick => TRIP.flatMap((asset, n) => pick(asset) ? [tripStart + n] : []);
+const TRIP_TAGS = [...SCENES.map(([,, name]) => [name, false, indicesOf(asset => asset.scene === name)]), ['最喜歡的', false, indicesOf(asset => asset.pick)]];
+const DRIVE_TAGS = [['第六顆影片', false, [driveStart, driveStart + 1]]];
+
+// 小旅行: cards of several photos and videos each.
+// Each place has its own picture, so that one sees which photos belong together. Every name and place is made up.
+const PLACES = {
+  雲雀車站: '<path fill="#c9c3b4" d="M0 0H400V180H0Z"/><path fill="#6d7f92" d="M0 0H400V46H0Z"/><path d="M40 46v90M150 46v90M260 46v90M370 46v90" stroke="#43525f" stroke-width="8"/><path fill="#a14939" d="M60 74h230v56H60Z"/><path fill="#f6dfb5" d="M74 86h36v22H74Zm52 0h36v22h-36Zm52 0h36v22h-36Zm52 0h36v22h-36Z"/><path fill="#8b8577" d="M0 136h400v44H0Z"/>',
+  橘丘旅舍: '<path fill="#e3b98a" d="M0 0H400V180H0Z"/><path fill="#8fb7c4" d="M130 24h140v92H130Z"/><path d="M200 24v92M130 70h140" stroke="#fff4df" stroke-width="7"/><path fill="#fff4df" d="M60 126h280v34H60Z"/><path fill="#c4703f" d="M60 142h280v38H60Z"/>',
+  星砂步道: '<path fill="#f0cfa2" d="M0 0H400V180H0Z"/><path fill="#5f9ea0" d="M0 62h400v52H0Z"/><path fill="#e9d6ae" d="M0 104q120-22 220 6t180-8v78H0Z"/><path d="M150 180q40-40 10-66" stroke="#b8935c" stroke-width="16" fill="none"/><path fill="#a14939" d="m262 126 5 12 13 1-10 8 3 13-11-7-11 7 3-13-10-8 13-1Z"/>',
+  橘丘夜市: '<path fill="#2c2340" d="M0 0H400V180H0Z"/><path d="M0 36q100 34 200 0t200 0" stroke="#c79353" stroke-width="3" fill="none"/><g fill="#e8743b"><circle cx="52" cy="56" r="13"/><circle cx="128" cy="56" r="13"/><circle cx="272" cy="50" r="13"/><circle cx="350" cy="56" r="13"/></g><path fill="#a33b4b" d="M30 98h150l12 22H18Z"/><path fill="#d9a441" d="M220 98h150l12 22H208Z"/><path fill="#503a5e" d="M30 120h150v60H30Zm190 0h150v60H220Z"/>',
+  白帆碼頭: '<path fill="#bcdbe6" d="M0 0H400V180H0Z"/><path fill="#3f86a6" d="M0 84h400v96H0Z"/><path fill="#fff" d="M118 20v66H68Zm8 10 38 56h-38ZM298 34v50h-38Zm7 8 28 42h-28Z"/><path fill="#7d5a3a" d="M72 90h96l-14 14H88Zm190-2h74l-11 11h-52ZM150 180l34-60h36l34 60Z"/>',
+  白帆號船上: '<path fill="#d7edf2" d="M0 0H400V180H0Z"/><path fill="#1f6f93" d="M0 58h400v122H0Z"/><path d="M20 82q30-14 60 0t60 0 60 0 60 0 60 0 60 0" stroke="#d7edf2" stroke-width="4" fill="none"/><path fill="#b98a58" d="M0 136h400v44H0Z"/><path d="M0 106h400M40 100v44M130 100v44M220 100v44M310 100v44" stroke="#fff" stroke-width="7"/>',
+  藍鯨市場: '<path fill="#efe3c8" d="M0 0H400V180H0Z"/><path fill="#2f6f9f" d="M20 30h360v28H20Z"/><path d="M40 30v28M100 30v28M160 30v28M220 30v28M280 30v28M340 30v28" stroke="#fff" stroke-width="18"/><path fill="#8d6748" d="M20 116h360v18H20Z"/><g fill="#d95c3a"><circle cx="60" cy="104" r="14"/><circle cx="90" cy="104" r="14"/><circle cx="120" cy="104" r="14"/></g><g fill="#7aa04a"><circle cx="180" cy="104" r="14"/><circle cx="210" cy="104" r="14"/></g><g fill="#e8b93e"><circle cx="270" cy="104" r="14"/><circle cx="300" cy="104" r="14"/><circle cx="330" cy="104" r="14"/></g>',
+  玻璃花園: '<path fill="#cfe8dc" d="M0 0H400V180H0Z"/><path d="M40 180V80L200 16l160 64v100M200 16v164M120 48v132M280 48v132M40 100h320" stroke="#6fa58f" stroke-width="6" fill="none"/><path fill="#3f7d4c" d="M70 180q-6-60 30-76 26 30 10 76Zm180 0q-14-54 26-82 34 34 18 82Z"/><g fill="#d46a8c"><circle cx="176" cy="140" r="12"/><circle cx="198" cy="152" r="12"/><circle cx="220" cy="138" r="12"/></g>',
+  霧燈岬: '<path fill="#c3c9cf" d="M0 0H400V180H0Z"/><path fill="#7c94a3" d="M0 126h400v54H0Z"/><path fill="#5f6b52" d="M150 134q80-44 250-20v66H130Z"/><path fill="#fff" d="m236 116 9-84h26l9 84Z"/><path fill="#b23a3a" d="M243 56h30l3 20h-36Zm-4 36h38l2 14h-42Z"/><path fill="#f3d36b" d="M242 18h32v14h-32Zm-120 0 120 4v8Z"/>',
+  風箏草原: '<path fill="#a9d3ea" d="M0 0H400V180H0Z"/><path fill="#7fb356" d="M0 118q120-32 220-6t180-12v80H0Z"/><path fill="#e0523f" d="m110 22 26 30-26 34-26-34Z"/><path fill="#f1b834" d="m286 34 20 24-20 28-20-28Z"/><path d="M110 86q30 30 60 60M286 86q-26 34-60 60" stroke="#fff" stroke-width="3" fill="none"/>',
+  松針山徑: '<path fill="#dfe6dc" d="M0 0H400V180H0Z"/><path fill="#8fa493" d="m0 120 90-84 70 60 80-78 160 110v52H0Z"/><path fill="#2f5a41" d="M50 170 84 86l34 84Zm86 0 28-70 28 70Zm122 0 36-90 36 90Z"/><path fill="#a98458" d="M0 162h400v18H0Z"/>',
+  舊書街: '<path fill="#d9c3a3" d="M0 0H400V180H0Z"/><path fill="#6b4a34" d="M30 20h340v8H30Zm0 74h340v8H30Zm0 72h340v8H30Z"/><path fill="#8c2f39" d="M44 36h18v58H44Zm96 0h18v58h-18Zm96 76h18v54h-18Z"/><path fill="#2f6b6f" d="M68 44h16v50H68Zm120-6h20v56h-20ZM60 110h20v56H60Z"/><path fill="#d8a03c" d="M92 34h14v60H92Zm170 8h18v52h-18ZM150 116h22v50h-22Z"/><path fill="#51607a" d="M112 40h20v54h-20Zm180-4h20v58h-20Zm20 76h18v54h-18Z"/>',
+  紙船湖: '<path fill="#f1ddc0" d="M0 0H400V180H0Z"/><path fill="#5d7f5f" d="M0 74q100-34 200-8t200-10v30H0Z"/><path fill="#7fb0b5" d="M0 82h400v98H0Z"/><path fill="#fff" d="m120 122 26 22h74l26-22-44 4-20-30-20 30Z"/><path d="M60 160h80m90 8h110" stroke="#cfe5e6" stroke-width="4"/>',
+};
+// One card each: the day, when the first was taken, and then place, how many, over how many minutes, and how long after the one before.
+const VISITS = [
+  [18, 850, ['雲雀車站', 6, 18]], [18, 960, ['橘丘旅舍', 3, 8]], [18, 1110, ['星砂步道', 14, 55]], [18, 1265, ['橘丘夜市', 9, 40]],
+  [19, 440, ['橘丘旅舍', 1, 0]],
+  [19, 520, ['白帆碼頭', 40, 84], ['白帆號船上', 24, 62, 12]],
+  [19, 740, ['藍鯨市場', 17, 50]],
+  [19, 870, ['玻璃花園', 11, 45], ['星砂步道', 3, 4, 20]], [19, 980, ['星砂步道', 8, 30]],
+  [19, 1140, ['橘丘夜市', 12, 60]], [19, 1320, ['橘丘旅舍', 2, 3]],
+  [20, 390, ['霧燈岬', 22, 70]], [20, 540, ['風箏草原', 13, 60]], [20, 680, ['藍鯨市場', 5, 15]],
+  [20, 780, ['松針山徑', 14, 150]], [20, 956, ['松針山徑', 12, 120]], [20, 1210, ['白帆碼頭', 7, 25]],
+  [21, 480, ['舊書街', 9, 40]], [21, 610, ['玻璃花園', 8, 30]], [21, 750, ['雲雀車站', 1, 0]], [21, 900, ['紙船湖', 16, 70]],
+  [21, 1125, ['紙船湖', 4, 10]], [21, 1230, ['橘丘夜市', 10, 45]],
+  [22, 550, ['橘丘旅舍', 3, 6]], [22, 630, ['雲雀車站', 6, 20]], [22, 780, ['雲雀車站', 1, 0]],
+];
+const phone = 'C:/ChetDemo/小旅行相簿';
+const visit = (place, n, at, {clock = 'photo', film = n % 12 === 8} = {}) => {
+  const size = 1.2 + n * 7 % 5 / 10, name = `${film ? 'CLIP' : 'SHOT'}_${String(301 + n).padStart(4, '0')}.${film ? 'mp4' : 'jpg'}`;
+  const red = n === 48;  // the one with the red sail
+  const drawing = red ? PLACES[place].replace('fill="#fff"', 'fill="#c4262e"') : PLACES[place];
+  const shift = red ? 'scale(1)' : `translate(${-(size - 1) * 200 + n * 29 % 50 - 25} ${-(size - 1) * 90 + n * 17 % 16 - 8}) scale(${size})`;
+  return {kind: film ? 'video' : 'image', name, locator: `${phone}/${name}`, linked: true, ratio: film ? 16 / 9 : shapeOf(n),
+    ...film ? {url: [VIDEOS.sea, VIDEOS.train, VIDEOS.lantern][n % 3], mime: 'video/mp4'} : {url: art(`<path fill="#777" d="M0 0H400V180H0Z"/><g transform="${shift}">${drawing}</g>`, shapeOf(n))},
+    ...at && {taken: {at: new Date(at).toISOString(), by: clock}}};
+};
+const partOfDay = hour => hour < 5 ? '深夜' : hour < 11 ? '早上' : hour < 13 ? '中午' : hour < 17 ? '下午' : hour < 19 ? '傍晚' : '晚上';
+let taken = 0;
+const outings = [];
+for (const [day, start, ...stays] of VISITS) {
+  const files = [], hour = Math.floor(start / 60), [place] = stays.reduce((most, stay) => stay[1] > most[1] ? stay : most);
+  let minutes = start;
+  for (const [place, count, over, after = 0] of stays) {
+    minutes += after;
+    // Not evenly, as nobody takes photos by the clock, but in order.
+    for (let n = 0; n < count; n++) files.push(visit(place, taken++, local(day, 0, Math.round((minutes + (count > 1 ? over * (n + (n % 3) * .2 * (n < count - 1)) / (count - 1) : 0)) * 60))));
+    minutes += over;
+  }
+  const title = `7/${day} ${partOfDay(hour)} ${place}`;
+  outings.push({title: title + (outings.some(other => other.title === title) ? ' 2' : ''), files});
+}
+const UNSURE = [[19, 545], [19, 1155], [20, 420], [20, 1000], [21, 930]].map(([day, minutes], n) => visit(['白帆碼頭', '橘丘夜市', '霧燈岬', '松針山徑', '紙船湖'][n], taken + n, local(day, minutes), {clock: 'container', film: true}));
+const UNDATED = ['藍鯨市場', '舊書街', '風箏草原', '玻璃花園'].map((place, n) => visit(place, taken + UNSURE.length + n, 0, {film: false}));
+const outingId = n => `11111111-1111-4111-8111-${String(n + 1).padStart(12, '0')}`;
+const OUTING = [...outings.map(({title, files}, n) => ({id: outingId(n), title, body: '', materials: files})).reverse(),
+  {id: outingId(900), title: '時間待核', body: '這幾部影片只有檔案自己記的時間，還沒有別的依據。', materials: UNSURE},
+  {id: outingId(901), title: '時間不明', body: '這幾張沒有拍攝時間。', materials: UNDATED}];
+const outingStart = ASSETS.length;
+ASSETS.push(...OUTING);
+
+const mediaByLocator = new Map([...MEDIA_ASSETS, ...LARGE, ...TRIP, ...DRIVE, ...OUTING].flatMap(asset => asset.materials).map(m => [m.locator, m]));
 const assetById = new Map(ASSETS.map(asset => [asset.id, asset]));
 
 const LARGE_TAGS = [...EVENTS, '婚禮', '精選'].map(name => [name, false,
@@ -132,7 +279,7 @@ const COLLECTIONS = [
   ['設計', false, [5]],
   ['垃圾桶', true, [4, 10]],
   ['封存', false, []],
-  ...LARGE_TAGS,
+  ...LARGE_TAGS, ...TRIP_TAGS, ...DRIVE_TAGS,
 ].map(([name, trash, indices]) => ({path: `${root}/${name}`, name, trash, members: indices.map(i => ASSETS[i].id)}));
 
 // Most recently opened first. 我的 Lightbox layers every Collection and lists cards 8–10 itself (its 待歸類);
@@ -142,9 +289,23 @@ const LIGHTBOXES = [
   ['旅行企劃', ['旅行'], []],
   ['影片與資料夾', [], MEDIA_ASSETS.map(asset => ASSETS.indexOf(asset))],
   ['大庫', LARGE_TAGS.map(([name]) => name), []],
-].map(([name, layers, own]) => ({
+  // The mark `sample` says which box is the sample, whatever its path: one of that name may be the user's own.
+  ['海邊旅程', TRIP_TAGS.map(([name]) => name), indicesOf(asset => !asset.scene && !asset.pick), 'trip'],
+  ['第六顆硬碟', ['第六顆影片'], [2, 3, 4].map(n => driveStart + n), 'drive'],
+  ['去年的旅行', [], [], 'away'],
+  // 小旅行 lists its cards itself: none of them has a tag.
+  ['小旅行', [], OUTING.map((_, n) => outingStart + n), 'outing'],
+].map(([name, layers, own, sample]) => ({
+  ...sample && {sample},
   path: `${lightboxRoot}/${name}`, name, layers: layers.map(n => `${root}/${n}`), own: own.map(i => ASSETS[i].id),
 }));
+
+// The sample `away` is on a drive that is not connected: it is remembered, and cannot be opened.
+const awayReason = '存放它的硬碟沒有接上';
+
+// The clock of the place the samples were photographed at: that is the day a photo belongs to, wherever one looks at it.
+const clock = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Etc/GMT+7', dateStyle: 'short', timeStyle: 'medium'});
+const localTime = time => clock.format(new Date(time));
 
 const fail = (code, message, status = 409) => { throw Object.assign(Error(message), {code, status}); };
 const key = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLocaleLowerCase();
@@ -168,14 +329,22 @@ function videoUrl(data) {
   }
   return blobUrls.get(data);
 }
-const forPage = m => ({...m, ...(m.kind === 'video' && m.url && {url: videoUrl(m.url)}), ...(m.items && {items: m.items.map(forPage)})});
+const forPage = ({taken, ratio, ...m}) => ({...m, ...(m.kind === 'video' && m.url && {url: videoUrl(m.url)}), ...(m.items && {items: m.items.map(forPage)})});
 
-// `large: false` leaves 大庫 and its Collections out.
-export function createDemoBackend(storage = null, {large = true} = {}) {
-  const largeTags = LARGE_TAGS.map(([name]) => `${root}/${name}`);
-  const samples = large ? {collections: COLLECTIONS, lightboxes: LIGHTBOXES}
-    : {collections: COLLECTIONS.filter(c => !largeTags.includes(c.path)), lightboxes: LIGHTBOXES.filter(b => b.name !== '大庫')};
-  let {collections, lightboxes, notes, draftEpoch = ''} = load();
+// `large: false` leaves 大庫 and its Collections out; `trip: false` the three Lightboxes of the trip and theirs;
+// `outing: false` 小旅行.
+export function createDemoBackend(storage = null, {large = true, trip = true, outing = true} = {}) {
+  const pathsOf = tags => tags.map(([name]) => `${root}/${name}`);
+  const optional = [
+    {on: large, name: '大庫', tags: pathsOf(LARGE_TAGS), boxes: ['大庫']},
+    {on: trip, name: '旅程', tags: pathsOf([...TRIP_TAGS, ...DRIVE_TAGS]), boxes: ['海邊旅程', '第六顆硬碟', '去年的旅行']},
+    {on: outing, name: '小旅行', tags: [], boxes: ['小旅行']},
+  ];
+  const sampleOf = path => optional.find(sample => sample.tags.includes(path));
+  const left = optional.filter(sample => !sample.on);
+  const samples = {collections: COLLECTIONS.filter(c => !left.includes(sampleOf(c.path))),
+    lightboxes: LIGHTBOXES.filter(b => !left.some(sample => sample.boxes.includes(b.name)))};
+  let {collections, lightboxes, notes, draftEpoch} = load();
 
   function sanitizeMaterial(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -213,9 +382,12 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
     };
   }
 
+  function stored(at) {
+    try { return storage?.getItem(at) ?? null; } catch { return null; }
+  }
   function load() {
     try {
-      const saved = JSON.parse(storage?.getItem(storageKey) || 'null');
+      const saved = JSON.parse((stored(storageKey) ?? stored(olderKey)) || 'null');
       const texts = list => Array.isArray(list) && list.every(x => typeof x === 'string');
       const named = x => typeof x?.path === 'string' && typeof x.name === 'string';
       // An earlier demo save kept each Lightbox's 待歸類 as `unsorted`: those are the cards it
@@ -226,13 +398,15 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       if (Array.isArray(saved?.collections) && saved.collections.every(c => named(c) && texts(c.members))
         && Array.isArray(saved.lightboxes) && saved.lightboxes.every(b => named(b) && texts(b.layers) && texts(own(b)))
         && Array.isArray(savedNotes) && savedNotes.every(n => typeof n?.id === 'string' && typeof n.title === 'string' && typeof n.body === 'string')) {
+        // A page that was never finished saved its samples under the older name. They come anew.
+        if (stored(storageKey) === null) saved.lightboxes = saved.lightboxes.filter(b => !b.sample);
         const ids = new Set([...assetById.keys(), ...savedNotes.map(n => n.id)]);
         const known = list => new Set(list.filter(id => ids.has(id)));
-        for (const c of samples.collections.filter(c => largeTags.includes(c.path) && !saved.collections.some(item => key(item.path) === key(c.path)))) {
+        for (const c of samples.collections.filter(c => sampleOf(c.path) && !saved.collections.some(item => key(item.path) === key(c.path)))) {
           // The save may have its own tag of that name. A note finds its tag by name, so the two must differ.
           const taken = name => saved.collections.some(item => nameKey(item.name) === nameKey(name));
           let {name} = c;
-          for (let n = 1; taken(name); n++) name = `${c.name}（大庫${n > 1 ? ` ${n}` : ''}）`;
+          for (let n = 1; taken(name); n++) name = `${c.name}（${sampleOf(c.path).name}${n > 1 ? ` ${n}` : ''}）`;
           saved.collections.push({...c, name, members: [...c.members]});
         }
         for (const c of COLLECTIONS.filter(c => c.trash || c.name === '封存')) {
@@ -240,18 +414,22 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
         }
         // Saves from before these sample Lightboxes get them too.
         for (const box of samples.lightboxes.slice(2)) {
-          if (!saved.lightboxes.some(b => key(b.path) === key(box.path))) saved.lightboxes.push({...box, layers: [...box.layers]});
+          const at = path => saved.lightboxes.some(b => key(b.path) === key(path));
+          if (box.sample ? saved.lightboxes.some(b => b.sample === box.sample) : at(box.path)) continue;
+          let {path, name} = box;
+          for (let n = 1; at(path); n++) [path, name] = [box.path, box.name].map(text => `${text}（示範${n > 1 ? ` ${n}` : ''}）`);
+          saved.lightboxes.push({...box, path, name, layers: [...box.layers]});
         }
         return {
           draftEpoch: saved.draftEpoch,
           collections: saved.collections.map(c => ({path: c.path, name: c.name, trash: c.trash === true, members: known(c.members)})),
-          lightboxes: saved.lightboxes.map(b => ({path: b.path, name: b.name, layers: b.layers, own: known(own(b))})),
+          lightboxes: saved.lightboxes.map(b => ({path: b.path, name: b.name, sample: b.sample, layers: b.layers, own: known(own(b))})),
           notes: savedNotes.map(({id, title, body, materials, coverIndex}) => ({
             id,
             title,
             body,
             coverIndex: Number.isInteger(coverIndex) ? coverIndex : undefined,
-            materials: Array.isArray(materials) ? materials.map(sanitizeMaterial).filter(Boolean).slice(0, maxNoteMaterials) : [],
+            materials: Array.isArray(materials) ? materials.map((m, n) => { const clean = sanitizeMaterial(m); return clean && !clean.linked ? {...clean, copy: m.copy || `${id}/${n}`} : clean; }).filter(Boolean) : [],
           })),
         };
       }
@@ -276,16 +454,20 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
 
   function restore(prev) {
     ({collections, lightboxes, notes, draftEpoch} = prev);
+    line = null;  // it is of the Lightboxes that were just taken back
   }
 
-  // 大庫 lists thousands of cards. While one of its tags is as it came, it stays out of the save, which has
+  // 大庫 lists thousands of cards, and the trip hundreds. While one of their tags is as it came, it stays out of the save, which has
   // little room, and load() adds it again.
   const asItCame = c => {
-    const sample = largeTags.includes(c.path) && samples.collections.find(item => item.path === c.path);
+    const sample = sampleOf(c.path) && samples.collections.find(item => item.path === c.path);
     return sample && sample.members.length === c.members.size && sample.members.every(id => c.members.has(id));
   };
 
-  function save({strict = false} = {}) {
+  // A change that does not fit is refused, and `demoFetch` takes it back. `optional`: what one did changed nothing one
+  // would miss, so it goes on. Either way `unsaved` says so with every answer, until a save fits again.
+  let unsaved = false;
+  function save({optional = false} = {}) {
     reconcile();
     const json = JSON.stringify({
       draftEpoch,
@@ -293,18 +475,14 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       lightboxes: lightboxes.map(b => ({...b, own: [...b.own]})),
       notes,
     });
-    if (strict && json.length > maxStorageChars) {
-      fail('STORAGE_FULL', '瀏覽器示範儲存空間接近上限，無法保存這份內容。請減少素材或換較小的檔案。', 413);
-    }
-    try {
-      storage?.setItem(storageKey, json);
-    } catch {
-      if (strict) fail('STORAGE_FULL', '瀏覽器示範儲存空間不足，無法保存這份內容。請減少素材或換較小的檔案。', 413);
-    }
+    unsaved = json.length > maxStorageChars && '接近上限';
+    if (!unsaved) try { storage?.setItem(storageKey, json); } catch { unsaved = '不足'; }
+    if (unsaved && !optional) fail('STORAGE_FULL', `瀏覽器示範儲存空間${unsaved}，無法保存這份內容。請減少素材或換較小的檔案。`, 413);
   }
 
   const collectionAt = path => collections.find(c => key(c.path) === key(path));
   const lightboxAt = path => lightboxes.find(b => key(b.path) === key(path));
+  const collectionBy = (box, name) => collections.find(c => nameKey(c.name) === nameKey(name));
   const layered = (box, c) => box.layers.some(p => key(p) === key(c.path));
   const layersOf = box => box.layers.map(collectionAt).filter(Boolean);
   const tagged = box => new Set(layersOf(box).flatMap(c => [...c.members]));
@@ -314,6 +492,10 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
   const unsorted = box => { const held = tagged(box); return [...box.own].filter(id => !held.has(id)); };
   const noteAt = id => notes.find(n => n.id === id);
   const known = id => assetById.has(id) || Boolean(noteAt(id));
+  if (stored(storageKey) === null) {
+    draftEpoch = storageKey;  // the drafts of an older page stay there
+    save({optional: true});
+  }
   const nextNoteId = () => {
     let n = notes.length + 1;
     let id;
@@ -382,7 +564,7 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       unsorted: sorted(loose).filter(id => has.has(id)),
       assets: sent.map(id => ({...card(id), state: states.get(id)})),
       // Collections this Lightbox does not layer yet: what 加 tag offers.
-      others: collections.filter(c => !layered(box, c)).map(c => ({path: c.path, name: c.name, trash: c.trash, members: c.members.size})),
+      others: collections.filter(c => !layered(box, c) && collectionBy(box, c.name) === c).map(c => ({path: c.path, name: c.name, trash: c.trash, members: c.members.size})),
       activeCount: active.length,
       page: {
         all, extra, loaded: Math.min(count, listed.length), total: listed.length, hidden: matching.length - seen.length,
@@ -391,21 +573,131 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       },
     };
   };
+
+  // ---- find: every card of the open Lightbox by when it was, newest first ----
+  // `find/timeline` {lightbox, query} is answered {timeline}: how long the whole is, with no card's words in it.
+  //   query     {name, tags, state, unsorted}: '' or [] is no condition. One card must meet all.
+  //             `state` is 'active', 'archived' or 'trashed'; `unsorted` leaves only the cards the Lightbox lists
+  //             itself and none of its tags does.
+  // timeline: {version, total, days, tags}
+  //   days      [{day, left, hours, ids, ratios}] in order: the date of the card where it was taken, how many
+  //             follow each other in each hour as [hour, count], of each card its id, and the cover's width to height
+  //             in hundredths. A card whose time only a video container says comes last under `left` 時間待核, and one
+  //             with no time at all under 時間不明; those two have no `day`.
+  // `find/items` {the same, version, from, count} is answered {items}, the cards from that place on:
+  //   item      {key, card, tags, unsorted, state, time: {state, local}}.
+  //             `card` is the card itself, as every other answer sends it; `tags` are the paths of the
+  //             Lightbox's tags that list it.
+  //   state     'known': a file of the card says when it was taken. 'unverified': only a video's container says so.
+  //             'unknown': nothing does. The date in a file name is never a time.
+  // `version` is of that query, that Lightbox and that content only. Any other is refused with STALE.
+  const session = crypto.randomUUID();
+  let changes = 0;  // of the content: one more after each change
+
+  function askedQuery({lightbox, query = {}}) {
+    return {lightbox: key(lightbox), name: String(query.name ?? '').trim().normalize('NFC').toLowerCase(),
+      tags: Array.isArray(query.tags) ? query.tags.map(String) : [],
+      state: ['active', 'archived', 'trashed'].includes(query.state) ? query.state : 'active',
+      unsorted: query.unsorted === true, everything: query.everything !== false};
+  }
+
+  // Every card of the Lightbox once, in the state that was asked for.
+  // `at` is when it was: the earliest time a file of it is sure of, or else the earliest any file guesses.
+  function cardsOf(box, {state, unsorted: looseOnly}) {
+    const found = new Map(), layers = layersOf(box), loose = new Set(unsorted(box));
+    for (const id of ordered(cardIds(box))) {
+      if (stateOf(box, id, layers) !== state || (looseOnly && !loose.has(id))) continue;
+      const {title, body, materials = [], coverIndex} = cardOf(id);
+      const timed = materials.filter(m => m.taken), sure = timed.filter(m => m.taken.by !== 'container');
+      const when = (sure.length ? sure : timed).map(m => m.taken.at).sort();
+      found.set(id, {key: id, rank: found.size, name: [title, body.split('\n')[0], ...materials.map(m => m.name || '')].join(' '),
+        at: when[0], order: sure.length ? 0 : timed.length ? 1 : 2,
+        cover: coverMaterial(materials, coverIndex), tags: layers.filter(c => c.members.has(id)).map(c => c.path)});
+    }
+    return found;
+  }
+  // What a card shows on the wall: the cover someone chose, else its first picture, else its first file.
+  const coverMaterial = (materials, coverIndex) => materials[coverIndex] || materials.find(m => m.kind === 'image') || materials[0];
+  // How wide the cover is to its height, in hundredths; a card with no picture is as wide as a card.
+  const shapeOfCover = cover => Math.round(100 * (cover?.ratio || (cover?.kind === 'video' ? 16 / 9 : 4 / 3)));
+
+  const cardOf = id => noteAt(id) || assetById.get(id);
+  const carries = ({tags}, paths) => paths.every(path => tags.includes(path));
+
+  // What was asked last stays worked out, for the many reads by place that follow.
+  let line;
+  function lineOf(data) {
+    const box = boxOrFail(data.lightbox), asked = askedQuery(data), version = JSON.stringify([session, changes, asked]);
+    if (line?.version === version) return line;
+    const {name, tags} = asked, cards = cardsOf(box, asked);
+    // Only home leaves out the cards none of whose files can be seen now, and only until 顯示全部 is ticked.
+    const seen = asked.everything || asked.state !== 'active' || asked.unsorted ? null : new Set([...cards.keys()].filter(inSight));
+    // Newest first; a card only a video container dates comes after all of those, and one with no time at all last.
+    // Cards of the same moment, and those with no time, keep the order the Lightbox always lists them in.
+    const late = (a, b) => a.order - b.order || (a.at === b.at ? a.rank - b.rank : !a.at ? 1 : !b.at ? -1 : a.at > b.at ? -1 : 1);
+    const matching = [...cards.values()].filter(card => (!seen || seen.has(card.key))
+      && (!name || card.name.normalize('NFC').toLowerCase().includes(name)) && carries(card, tags)).sort(late)
+      .map(card => ({...card, local: card.at && localTime(card.at)}));
+    return line = {version, tags, cards, matching, box, hidden: seen ? cards.size - seen.size : 0};
+  }
+
+  const timeStates = ['known', 'unverified', 'unknown'];
+  const leftNames = [null, '時間待核', '時間不明'];
+  function timeline(data) {
+    const {version, tags, matching, box, hidden} = lineOf(data), days = [];
+    for (const {key: id, local, order, cover} of matching) {
+      const day = order ? null : local.slice(0, 10), left = leftNames[order], hour = local ? Number(local.slice(11, 13)) : null;
+      if (days.at(-1)?.day !== day || (days.at(-1)?.left ?? null) !== left) days.push({day, ...left && {left}, hours: [], ids: [], ratios: []});
+      const {hours, ids, ratios} = days.at(-1);
+      if (day && hours.at(-1)?.[0] !== hour) hours.push([hour, 0]);
+      if (day) hours.at(-1)[1] += 1;
+      ids.push(id);
+      ratios.push(shapeOfCover(cover));
+    }
+    return {timeline: {
+      version, days, total: matching.length, hidden,
+      // How many would be left with each tag of the Lightbox chosen as well.
+      tags: layersOf(box).map(c => ({path: c.path, count: matching.filter(card => carries(card, [...tags, c.path])).length})),
+    }};
+  }
+
+  function currentLine(data) {
+    const now = lineOf(data);
+    return data.version === now.version ? now : fail('STALE', '內容已經改變，要重新讀取。');
+  }
+
+  function items(data) {
+    const {matching, box} = currentLine(data), layers = layersOf(box), loose = new Set(unsorted(box));
+    const from = Math.max(0, Number(data.from) || 0), count = Math.min(pageSize, Math.max(0, Number(data.count) || 0));
+    return {items: matching.slice(from, from + count).map(({key: id, local, order}) => ({
+      key: id,
+      card: {...card(id), state: stateOf(box, id, layers)},
+      tags: layers.filter(c => c.members.has(id)).map(c => c.path),
+      unsorted: loose.has(id),
+      time: {state: timeStates[order], local},
+    }))};
+  }
+
   // Every answer carries the recent list and the Lightbox it touched; the shell renders only from the latest one.
   const answer = (box, extra = {}) => ({...extra, lightbox: {
     draftEpoch,
     paged: true,
-    recent: lightboxes.map(b => ({path: b.path, name: b.name, tags: layersOf(b).length, cards: activeCount(b)})),
+    find: true,
+    recent: lightboxes.map(b => ({path: b.path, name: b.name, tags: layersOf(b).length, cards: activeCount(b), ...isAway(b) && {unavailable: awayReason}})),
     current: box ? view(box) : null,
   }});
-  const boxOrFail = path => lightboxAt(path) || fail('NO_LIGHTBOX', '找不到這個 Lightbox', 404);
+  const isAway = box => box.sample === 'away';
+  const boxOrFail = path => {
+    const box = lightboxAt(path) || fail('NO_LIGHTBOX', '找不到這個 Lightbox', 404);
+    return isAway(box) ? fail('LIGHTBOX_AWAY', `現在打不開「${box.name}」：${awayReason}。`) : box;
+  };
   const collectionOrFail = path => collectionAt(path) || fail('NO_LIBRARY', '找不到這個資產庫', 404);
   const memberIds = data => (Array.isArray(data.members) ? data.members : []).filter(known);
   // The Collection with this name, or a new empty one.
-  const collectionNamed = value => {
+  const collectionNamed = (box, value) => {
     const name = String(value || '').trim();
     if (!name || name.length > 60) fail('BAD_NAME', '請輸入 1 至 60 字的庫名', 400);
-    const found = collections.find(other => nameKey(other.name) === nameKey(name));
+    const found = collectionBy(box, name);
     if (found) return {c: found, created: false};
     if (collectionAt(`${parent}/${name}`)) fail('DESTINATION_EXISTS', '目的庫名已存在');
     const c = {path: `${parent}/${name}`, name, trash: false, members: new Set()};
@@ -413,7 +705,7 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
     return {c, created: true};
   };
   // Opening a Lightbox moves it to the front of the recent list.
-  const bump = box => { lightboxes = [box, ...lightboxes.filter(b => b !== box)]; save(); return box; };
+  const bump = (box, options) => { lightboxes = [box, ...lightboxes.filter(b => b !== box)]; save(options); return box; };
   // A Lightbox is its folder: two folders with the same name are two Lightboxes.
   const newLightbox = (path, name) => {
     if (!name || name.length > 60) fail('BAD_NAME', '請輸入 1 至 60 字的 Lightbox 名稱', 400);
@@ -426,7 +718,9 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
 
   function checkedMaterials(rawMaterials, existing = []) {
     if (!Array.isArray(rawMaterials)) fail('BAD_MATERIAL', '素材資料格式無效，無法保存', 400);
-    if (rawMaterials.length > maxNoteMaterials) fail('TOO_MANY_MATERIALS', `單次示範最多加入 ${maxNoteMaterials} 份素材`, 400);
+    // A card can come with more files than one can add, and what was taken off it can come back: only what is new counts.
+    const added = existing.length ? rawMaterials.filter(m => !m?.linked && !m?.copy) : rawMaterials;
+    if (added.length > Math.max(maxNoteMaterials, existing.length)) fail('TOO_MANY_MATERIALS', `單次示範最多加入 ${maxNoteMaterials} 份素材`, 400);
     const materials = [];
     for (const raw of rawMaterials) {
       if (raw?.kind === 'image' && typeof raw.url === 'string' && raw.url.length > maxImageUrlChars) {
@@ -438,7 +732,9 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
         const legacy = existing.some(m => m.kind === 'file' && !m.url && m.name === clean.name && m.size === clean.size);
         if (!legacy) fail('BAD_MATERIAL', '無法保存檔案內容，請重新選擇檔案。', 400);
       }
-      materials.push(clean);
+      // Known from before by its name, or new. Two on one card are never the same one.
+      const known = typeof raw.copy === 'string' && raw.copy && !materials.some(m => m.copy === raw.copy);
+      materials.push(clean.linked ? clean : {...clean, copy: known ? raw.copy : crypto.randomUUID()});
     }
     return materials;
   }
@@ -452,10 +748,12 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
     reset: () => {
       ({collections, lightboxes, notes} = seed(samples));
       draftEpoch = crypto.randomUUID();
-      save({strict: true});
+      save();
       return {samples: {root, parent}, synthetic: true, ...answer(null)};
     },
-    'lightbox/open': data => answer(bump(boxOrFail(data.path))),
+    'find/timeline': timeline,
+    'find/items': items,
+    'lightbox/open': data => answer(bump(boxOrFail(data.path), {optional: true})),
     // The open Lightbox again, for another choice of tags or cards.
     'lightbox/view': data => answer(boxOrFail(data.lightbox)),
     // The cards after the first `from` of the same view.
@@ -474,12 +772,12 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       const name = folder.split('/').pop().trim();
       if (!name) fail('BAD_PATH', '請輸入資料夾路徑', 400);
       const box = lightboxAt(folder);
-      if (box) return answer(bump(box), {created: false});
+      if (box) return answer(bump(boxOrFail(folder), {optional: true}), {created: false});
       return answer(newLightbox(folder, name), {created: true});
     },
     'lightbox/layer': data => {
       const box = boxOrFail(data.lightbox);
-      const {c, created} = data.collection ? {c: collectionOrFail(data.collection), created: false} : collectionNamed(data.name);
+      const {c, created} = data.collection ? {c: collectionOrFail(data.collection), created: false} : collectionNamed(box, data.name);
       const alreadyLayered = layered(box, c);
       const before = cardIds(box).size;
       layer(box, c);
@@ -500,12 +798,12 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       const box = boxOrFail(data.lightbox);
       const ids = memberIds(data);
       requireEditable(box, ids);
-      const {c, created} = data.collection ? {c: collectionOrFail(data.collection), created: false} : collectionNamed(data.name);
+      const {c, created} = data.collection ? {c: collectionOrFail(data.collection), created: false} : collectionNamed(box, data.name);
       const wasLayered = layered(box, c);
       const before = c.members.size;
       for (const id of ids) c.members.add(id);
       layer(box, c);
-      save({strict: true});
+      save();
       return answer(box, {name: c.name, created, layered: !created && !wasLayered, added: c.members.size - before});
     },
     // Untag: a card left with no tag in this Lightbox lands in its 待歸類, never in the trash.
@@ -518,7 +816,7 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       const held = tagged(box);
       const caught = removed.filter(id => !held.has(id));
       for (const id of caught) box.own.add(id);
-      save({strict: true});
+      save();
       return answer(box, {name: c.name, removed: removed.length, unsorted: caught});
     },
     'lightbox/update-asset': data => {
@@ -534,17 +832,11 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       const {coverIndex = data.materials ? undefined : current.coverIndex} = data;
       const next = {id, title, body, materials};
       if (Number.isInteger(coverIndex) && materials[coverIndex]?.kind === 'image') next.coverIndex = coverIndex;
-      const prev = snapshot();
-      try {
-        const index = notes.findIndex(n => n.id === id);
-        if (index < 0) notes.push(next);
-        else notes[index] = next;
-        save({strict: true});
-        return answer(box, {id, title});
-      } catch (error) {
-        restore(prev);
-        throw error;
-      }
+      const index = notes.findIndex(n => n.id === id);
+      if (index < 0) notes.push(next);
+      else notes[index] = next;
+      save();
+      return answer(box, {id, title});
     },
     // A new card with no tag waits in the Lightbox's 待歸類.
     'lightbox/add-asset': data => {
@@ -565,34 +857,30 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
         seen.add(k);
         uniqueNames.push(trimmed);
       }
-      const prev = snapshot();
-      try {
-        const tags = uniqueNames.map(collectionNamed);
-        const id = nextNoteId();
-        notes.unshift({id, title, body, materials});
-        for (const {c} of tags) { c.members.add(id); layer(box, c); }
-        if (!tags.length) box.own.add(id);
-        save({strict: true});
-        return answer(box, {id, title, tags: tags.map(({c}) => c.name), unsorted: !tags.length});
-      } catch (error) {
-        restore(prev);
-        throw error;
-      }
+      const tags = uniqueNames.map(name => collectionNamed(box, name));
+      const id = nextNoteId();
+      notes.unshift({id, title, body, materials});
+      for (const {c} of tags) { c.members.add(id); layer(box, c); }
+      if (!tags.length) box.own.add(id);
+      save();
+      return answer(box, {id, title, tags: tags.map(({c}) => c.name), unsorted: !tags.length});
     },
   };
 
+  const reads = new Set(['bootstrap', 'find/timeline', 'find/items', 'lightbox/open', 'lightbox/view', 'lightbox/more']);
   return async function demoFetch(url, init = {}) {
     const action = new URL(url, 'http://demo.invalid').pathname.replace(/^\/api\/chet\//, '');
     let status = 200, body;
     try {
       if (!Object.hasOwn(handlers, action)) fail('NOT_FOUND', '找不到操作', 404);
-      const before = ['lightbox/tag', 'lightbox/untag', 'reset'].includes(action) && snapshot();
+      const before = !reads.has(action) && snapshot();
       try {
         const data = init.body ? JSON.parse(init.body) : {};
         asked = data.view || {};
         const box = asked.count && !['lightbox/view', 'lightbox/more'].includes(action) && lightboxAt(data.lightbox);
         held = box ? heldBy(box) : undefined;
         body = handlers[action](data);
+        if (!reads.has(action)) changes += 1;
       } catch (error) {
         if (before) restore(before);
         throw error;
@@ -601,6 +889,7 @@ export function createDemoBackend(storage = null, {large = true} = {}) {
       status = error.status || 409;
       body = {error: error.message, code: error.code || 'CHET_ERROR'};
     }
+    body.unsaved = unsaved ? '瀏覽器給示範頁的儲存空間不夠，現在做的變更不會保留。' : '';
     return new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json; charset=utf-8'}});
   };
 }

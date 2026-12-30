@@ -22,6 +22,7 @@
       <div class="selection-actions">
         <button type="button" id="bulk-tag" aria-haspopup="dialog" aria-expanded="false">新增標籤</button>
         <button type="button" id="bulk-trash">丟進垃圾桶</button>
+        <button type="button" id="bulk-restore" hidden>還原</button>
       </div>
     </div>
   </header>
@@ -61,6 +62,7 @@
       <div class="sidebar-foot"><p>本機 USD · 資產庫以引用保存<br>素材路徑掛在資產，不掛在庫</p><button id="reset" type="button" hidden>重設示範</button></div>
     </aside>
     <main>
+      <p id="not-kept" role="status" aria-live="polite"></p>
       <p id="status" role="status" aria-live="polite"></p>
       <section id="entry-page" aria-labelledby="entry-title">
         <div class="entry-panel">
@@ -145,8 +147,25 @@
             </div>
           </div>
         </article>
+        <div id="wall-bar" class="wall-bar" hidden>
+          <form id="wall-tools" class="wall-tools" aria-label="看哪些卡片">
+            <input id="wall-name" type="search" maxlength="200" placeholder="名稱" aria-label="名稱或檔名裡的字" autocomplete="off">
+          </form>
+          <p id="wall-when" class="wall-when" aria-hidden="true" hidden></p>
+          <div class="wall-said" role="status" aria-live="polite">
+            <p id="wall-count"></p>
+          </div>
+        </div>
+        <div id="wall-problem" class="wall-problem" role="alert" hidden><span id="wall-problem-text"></span><button type="button" id="wall-retry" class="primary" hidden>重試</button></div>
         <div class="results-bar"><p id="asset-count"></p><label id="show-all-choice" class="show-all" hidden><input type="checkbox" id="show-all">顯示全部 <span id="show-all-count"></span></label><label class="search-label" for="search">搜尋本頁<input id="search" type="search" placeholder="名稱或庫名" autocomplete="off"></label></div>
-        <div id="assets" class="asset-grid"></div>
+        <div id="wall-page" class="wall-page">
+          <div class="wall-frame">
+            <div id="timeline" class="timeline" role="slider" tabindex="0" aria-label="時間軸" aria-orientation="vertical" aria-valuemin="0" aria-valuenow="0" hidden>
+              <div id="timeline-track" class="timeline-track" aria-hidden="true"><div id="timeline-marks"></div><span id="timeline-now"></span><span id="timeline-label"></span></div>
+            </div>
+            <div id="assets" class="asset-grid"></div>
+          </div>
+        </div>
         <div id="load-more" class="load-more" hidden><button type="button" id="load-more-button"></button></div>
         <p id="empty-results" class="empty-results" hidden>沒有符合的資產。試試其他名稱或庫名。</p>
         <details class="identity-note"><summary>這些資產如何組成目前的畫面？</summary><p id="identity-summary"></p><p>展開卡片可看 ID、prim path、原檔路徑（在資產上）與所屬庫名單。移除庫不會刪除資產或原檔。</p></details>
