@@ -197,7 +197,8 @@ function membershipNames(asset) {
 function noteUnsaved({unsaved = ''}) {
   if ($('not-kept').textContent !== unsaved) $('not-kept').textContent = unsaved;
 }
-async function post(action, data) {
+// `wanted`: whether what the answer says of the open Lightbox is still to be taken when it comes.
+async function post(action, data, {wanted = () => true} = {}) {
   if (lightbox?.paged && /^lightbox\//.test(action)) data = {...data, view: wantedView()};
   const response = await fetch('/api/chet/' + action, {
     method: 'POST',
@@ -208,6 +209,7 @@ async function post(action, data) {
   noteUnsaved(result);
   if (!response.ok) throw Object.assign(Error(result.error || '操作未完成'), {code: result.code});
   // A Lightbox backend sends the open Lightbox with every answer; keeping it here means no handler can drop it.
+  if (!wanted()) return null;
   noteLightbox(result);
   return result;
 }
@@ -588,8 +590,21 @@ function forgetLooks() {
   untried.clear();
   for (const {told} of left) for (const resolve of told) resolve(null);
 }
+// Which drives are another volume in the later of two answers, or came or went. The demo says nothing of drives.
+const changedDrives = (before = {}, now = {}) => Object.keys(before).filter(start => start in now && now[start] !== before[start]);
+// What was seen of the files on these drives says nothing of the ones that are there now.
+function forgetDrives(starts) {
+  if (!starts.length) return;
+  const on = locator => starts.some(start => locator.startsWith(start));
+  for (const key of looks.keys()) if (on(key.slice(key.indexOf('\n') + 1))) looks.delete(key);
+  // What is being looked at was asked of the drive that was there: the answer is not taken, and it is asked again.
+  for (const entry of beingAsked) if (on(entry.material.locator)) entry.again = true;
+  for (const urls of [failedMedia, soundOnly, untried]) {
+    for (const url of urls) if (on(new URLSearchParams(url.split('?')[1]).get('path') || '')) urls.delete(url);
+  }
+}
 const maxFileLooks = 50, maxFolderLooks = 4, folderPage = 100;
-let looking = new Set();  // what the running request asks
+let looking = new Set(), beingAsked = [];  // what the running request asks
 
 // Ask about one material of a card, or one file in a folder on it. `from` asks for a page of a folder's
 // files; without it a folder gives its count and first four. Resolves to the server's answer, or to null
@@ -615,7 +630,7 @@ async function sendLooks() {
       const batch = files.length ? files.slice(0, maxFileLooks) : all.slice(0, maxFolderLooks);
       looking = new Set(batch.map(([key]) => key));
       for (const key of looking) lookQueue.delete(key);
-      const entries = batch.map(([, entry]) => Object.assign(entry, {sent}));
+      const entries = beingAsked = batch.map(([, entry]) => Object.assign(entry, {sent, again: false}));
       let answers;
       try {
         answers = (await post('look', {items: entries.map(({asset, material, from}) => ({asset: asset.id, path: material.locator, from}))})).items;
@@ -624,6 +639,12 @@ async function sendLooks() {
       }
       const changed = new Set();
       entries.forEach((entry, at) => {
+        if (entry.again && entry.looks === looks) {
+          const [key] = batch[at], next = lookQueue.get(key);
+          if (next) next.told.push(...entry.told);
+          else lookQueue.set(key, entry);
+          return;
+        }
         const answer = isOutdated(entry) ? null : answers[at];
         if (!isOutdated(entry)) learnLook(entry, answer, changed);
         for (const resolve of entry.told) resolve(answer);
@@ -632,7 +653,7 @@ async function sendLooks() {
       redraw(changed);
       refreshViewer();
     }
-  } finally { looking = new Set(); }
+  } finally { looking = new Set(); beingAsked = []; }
 }
 
 // A file can be on a card twice, by itself and in a folder. What is known of it goes to every place that
@@ -664,6 +685,11 @@ function learnLook({asset, material, from, sent: before = sent}, answer, changed
   const nothing = {url: undefined, missing: undefined, files: undefined, more: undefined, nested: undefined, media: undefined, listing: undefined, items: undefined};
   // No answer means that the server does not take it for one of this card's any more.
   const news = {...nothing, ...answer || {available: true}};
+  // A drive came or went before the page asked for the drives: what it read while the drive was so is out of date.
+  const {drives = {}} = lightbox.current;
+  for (const start of Object.keys(drives)) {
+    if (locator.startsWith(start) && (answer?.available ? drives[start] === null : news.missing === 'drive' && drives[start])) drives[start] = undefined;
+  }
   if (news.items) {
     // The pages of one listing go into one array, which the page's own items keep reading. When the
     // folder has changed, the earlier pages no longer fit.
@@ -1241,6 +1267,7 @@ function noteLightbox(result) {
   const {recent: boxes, current} = result.lightbox;
   // A copy of a Lightbox has the same cards. What was seen for one is not taken for the other.
   if (openingLightbox || current?.path !== lightbox?.current?.path) forgetLooks();
+  else forgetDrives(changedDrives(lightbox?.current?.drives, current?.drives));
   if (current?.page) {
     cardCount = Math.max(pageSize, current.page.loaded);
     moreFailed = false;
@@ -1272,7 +1299,7 @@ function keepLooks(asset) {
       if (material.missing || (material.kind === 'image' && material.url)) told.add(material);
       // The server speaks anew of drives and pictures. It knows no more of the rest than it did.
       const known = looks.get(lookKey(asset, material));
-      if (known && (isWaiting(material) || (material.available === undefined && known.available && (known.url || !material.url)))) Object.assign(material, known);
+      if (known && (isWaiting(material) && known.missing !== 'drive' || (material.available === undefined && known.available && (known.url || !material.url)))) Object.assign(material, known);
     }
   }
 }
@@ -1309,6 +1336,8 @@ const visibleCards = (query = searchText()) => lightboxCards()
 // The cards one can act on, in the order they are on the screen.
 const visibleCardOrder = () => onWall() ? (wall.line?.ids || []) : visibleCards().map(a => a.id);
 const pickedCards = () => visibleCardOrder().filter(id => selected.has(id));
+// On the wall a ticked card can be out of sight while its drive is away: it stays ticked, and nothing is done to it.
+const pickedCount = () => wall.line ? pickedCards().length : selected.size;
 
 function pruneSelection() {
   const shown = new Set(visibleCardOrder());
@@ -1324,14 +1353,14 @@ function placeWallBar() {
 
 function syncSelectionUi() {
   const header = document.querySelector('header');
-  const active = Boolean(lightbox?.current) && $('entry-page').hidden && selected.size > 0;
+  const picked = pickedCount(), active = Boolean(lightbox?.current) && $('entry-page').hidden && picked > 0;
   const was = onWall() ? barHeight() : 0;
   header.classList.toggle('selecting', active);
   for (const child of header.children) {
     if (child.id === 'selection-bar') child.hidden = !active;
     else child.hidden = active;
   }
-  $('selection-title').textContent = active ? `已選取 ${selected.size} 筆資產` : '';
+  $('selection-title').textContent = active ? `已選取 ${picked} 筆資產` : '';
   // In 垃圾桶 there is one thing to do with what is ticked.
   const trashed = list?.state === 'trashed';
   $('bulk-restore').hidden = !trashed;
@@ -1353,7 +1382,17 @@ function syncSelectionUi() {
     const check = card.querySelector('.card-check');
     if (check) check.setAttribute('aria-pressed', String(isSel));
   }
+  followSelection();
   endStaleRetry();
+}
+
+// The open menu changes the cards that are ticked in sight now. When there are none it goes, unless a name is being
+// written in it: that stays, with nothing to press, until the cards are back.
+function followSelection() {
+  if (tagMenu?.mode !== 'bulk' || pickedCards().join() === tagMenu.ids) return;
+  const inside = $('tag-menu').contains(document.activeElement);
+  renderTagMenu();
+  if (inside && focusLost()) (tagMenu ? $('tag-menu-input') : onWall() ? barButton() : $('view-title')).focus({preventScroll: true});
 }
 
 function clearSelection() {
@@ -1384,9 +1423,7 @@ function applyCardSelection(id, {shift = false, fromCheck = true} = {}) {
   }
   if (!selected.size) selectionAnchor = null;  // the next range starts anew
   wall.ticked = id;
-  if (tagMenu?.mode === 'bulk' && selected.size === 0) closeTagMenu({restoreFocus: false});
   syncSelectionUi();
-  if (tagMenu?.mode === 'bulk') renderTagMenu();
 }
 
 // A press on a card, by the pointer or by a key. It opens the card; once any card is ticked it ticks this one
@@ -1395,7 +1432,7 @@ function pressCard(event, id, card) {
   event.preventDefault();
   if (event.repeat) return;  // a key held down is one press
   const click = event.type === 'click', shift = click && event.shiftKey;
-  if (!selected.size && !(click && (shift || event.ctrlKey || event.metaKey))) return openReader(id, card);
+  if (!pickedCount() && !(click && (shift || event.ctrlKey || event.metaKey))) return openReader(id, card);
   applyCardSelection(id, {shift, fromCheck: !shift});
 }
 
@@ -1424,7 +1461,9 @@ function closeTagMenu({restoreFocus = true} = {}) {
   $('tag-menu').hidden = true;
   $('tag-menu-input').value = '';
   $('tag-menu-list').replaceChildren();
-  if (restoreFocus && anchor?.isConnected && !anchor.closest('[hidden]')) anchor.focus();
+  if (!restoreFocus) return;
+  if (anchor?.isConnected && !anchor.closest('[hidden]')) anchor.focus();
+  else if (focusLost()) (onWall() ? barButton() : $('view-title')).focus({preventScroll: true});
 }
 
 function openTagMenu(mode, anchor, extra = {}) {
@@ -1572,14 +1611,16 @@ function renderTagMenu() {
     }
   } else if (tagMenu.mode === 'bulk') {
     const ids = pickedCards();
-    if (!ids.length) {
+    const kept = selected.size && (raw || tagMenu.ids === '');
+    if (!ids.length && !kept) {
       closeTagMenu({restoreFocus: false});
       return;
     }
+    tagMenu.ids = ids.join();
     $('tag-menu-title').textContent = `新增標籤（已選 ${ids.length} 筆）`;
     input.placeholder = '搜尋或建立新標籤';
     const all = allLightboxCollections();
-    const matches = all.filter(c => !q || c.name.toLocaleLowerCase().includes(q));
+    const matches = ids.length ? all.filter(c => !q || c.name.toLocaleLowerCase().includes(q)) : [];
     for (const item of matches) {
       const hits = item.layered ? ids.filter(id => tagPathsOf(id).includes(item.path)).length : 0;
       const state = hits === 0 ? 'none' : hits === ids.length ? 'all' : 'some';
@@ -1605,7 +1646,7 @@ function renderTagMenu() {
       rows.push(label);
     }
     const exact = raw && all.find(c => nameKey(c.name) === nameKey(raw));
-    if (raw && !exact) {
+    if (ids.length && raw && !exact) {
       const create = el('button', 'tag-menu-create', `＋ 建立「${raw}」`);
       create.type = 'button';
       create.disabled = busy;
@@ -1860,13 +1901,15 @@ function decorateFile(item, open) {
   const number = open.querySelector('.preview-index');
   const draw = () => {
     // A picture that was looked at opens too: it is there after all, or the viewer says what is wrong.
-    const {source, url, previewKind} = item, looked = source.kind === 'image' && source.available === true;
-    const shown = hasMedia(source) || looked;
+    // So does one that the server offers unasked, as it does each time a drive comes: this tile may have been drawn
+    // without it, or with the one of another drive.
+    const {source, url, previewKind} = item, reason = blockedReason(source, url);
+    const opens = source.kind === 'image' && (source.available === true || (source.available === undefined && Boolean(url) && !reason));
+    const shown = hasMedia(source) || opens;
     open.dataset.unavailable = String(!shown);
     open.disabled = busy || !shown;
     if (shown && !open.querySelector('.still')) open.replaceChildren(still(item), number);
-    const reason = blockedReason(source, url);
-    open.setAttribute('aria-label', `${previewKind === 'video' ? '放大播放影片' : looked && previewKind === 'image' ? '放大圖片' : '預覽檔案'} ${item.material.name}${reason && '，' + reason}`);
+    open.setAttribute('aria-label', `${previewKind === 'video' ? '放大播放影片' : opens && previewKind === 'image' ? '放大圖片' : '預覽檔案'} ${item.material.name}${reason && '，' + reason}`);
   };
   views.set(open, changed => (changed.has(item.source) || changed.has(item.url)) && draw());
   draw();
@@ -1921,8 +1964,8 @@ function mountCardReader() {
         });
         open.querySelector('img').addEventListener('error', () => {
           if (prototypeMode) return;
+          void couldNotShow(item, url);  // first, so that it is not taken for one that can be shown
           decorateFile(item, open);
-          void couldNotShow(item, url);
         }, {once:true});
         return;
       }
@@ -2901,6 +2944,7 @@ async function readWall({wait = 0, tag = false, again = 0} = {}) {
   if (tag && wall.rest && wall.back && !wall.back.inside && window.innerWidth <= 650) Object.assign(wall.back, {inside: true, top: wall.rest});
   wall.loading = false;
   wall.failure = failure;
+  forgetDrives(changedDrives(wall.line?.drives, next?.drives));
   wall.line = next;
   const {back} = wall;
   drawWall();
@@ -2918,7 +2962,7 @@ async function readWall({wait = 0, tag = false, again = 0} = {}) {
     else if (places.has(back.mark.id)) focusTile(now(back.mark), back.mark.reveal);
     else focusTile(rowAt(wallAt()).first);  // it is not among these: the first in sight
   }
-  pruneSelection();
+  if (!again) pruneSelection();
   syncSelectionUi();
   askAgain(again * 2);
   return true;
@@ -2940,6 +2984,89 @@ function askAgain(wait) {
     else void readWall({again: wait});
   }, wait);
 }
+
+// ---- a drive that is connected or removed while the wall is on ----
+// The product says with each line, and with the Lightbox, which volume every drive was then (`drives`). While the page
+// is in sight it asks now and then which they are, which reads no card, and only when one is another does it read the
+// Lightbox and the wall again, where one is. The demo has no drives.
+const drivesEvery = 2000;
+let drivesTimer, askingDrives = false;
+// Nothing is under way that what is read now could get in the way of.
+const undisturbed = () => Boolean(!document.hidden && wall.line?.drives && !wall.loading && !wall.drag && !busy && !composerSaving && !openingLightbox);
+async function followDrives(wait = drivesEvery) {
+  clearTimeout(drivesTimer);
+  if (askingDrives) return;
+  askingDrives = true;
+  // Should it never help, as when the two ways of asking disagree or the Lightbox itself is on that drive, it is tried
+  // less and less often. What went wrong is not said here: nobody asked, and what one does next will say it.
+  let tried = false;
+  if (undisturbed()) tried = await readChangedDrives().catch(() => true);
+  wait = tried ? Math.min(wait * 2, 30_000) : drivesEvery;
+  askingDrives = false;
+  drivesTimer = setTimeout(() => void followDrives(wait), wait);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && wall.line?.drives) void followDrives(); });
+
+// The answer brings the open card as another object. What shows it, down to each picture one can press, goes on with
+// the object it was made of: that one takes the news and stays the open card.
+function tellOpenCard(card) {
+  const now = currentCard(), changed = new Set();
+  if (!now || now === card) return;
+  const become = (old, anew) => {
+    for (const key of Object.keys(old)) if (!(key in anew)) delete old[key];
+    return Object.assign(old, anew);
+  };
+  const materials = now.materials.map((anew, at) => {
+    const old = card.materials[at];
+    if (old?.locator !== anew.locator) return changed.add(anew), anew;
+    if (JSON.stringify(old) !== JSON.stringify(anew)) changed.add(become(old, anew));
+    if (told.has(anew)) told.add(old);
+    return old;
+  });
+  const moved = materials.length !== card.materials.length || materials.some((material, at) => material !== card.materials[at]);
+  const rewritten = moved || card.title !== now.title || card.body !== now.body;
+  const {assets} = lightbox.current, at = assets.indexOf(now);
+  become(card, {...now, materials: moved ? materials : card.materials});
+  if (at >= 0) assets[at] = card;
+  if (openRow()) openedRow.card = card;
+  if (!changed.size && !rewritten) return;
+  redraw(changed);
+  if (!editorHome) {
+    const place = node => [...reader.sheet.querySelectorAll('button, a, summary')].indexOf(node);
+    const focused = document.activeElement, key = focused?.dataset?.mediaKey, was = reader.sheet.contains(focused) ? place(focused) : -1;
+    reader.render(card, true, {keepViewer: true, live: true});
+    if (!focused?.isConnected && was >= 0) {
+      const nodes = [...reader.sheet.querySelectorAll('button, a, summary')];
+      (nodes.find(node => key !== undefined && node.dataset.mediaKey === key) || nodes[was])?.focus({preventScroll: true});
+    }
+  }
+  lookAtCard(card);
+}
+
+// Answers whether the cards were read again and the drives are still not what they were read with.
+async function readChangedDrives() {
+  const {line} = wall, card = openCardId, {drives} = await post('drives', {lightbox: line.asks.lightbox});
+  const still = () => line === wall.line && card === openCardId && undisturbed();
+  if (!still()) return false;
+  // What the viewer shows stays, and what it could not show it asks for. The rest comes when it is closed, also when
+  // the drive is then as it was at first: `current.drives` no longer says how that was.
+  const {current} = lightbox;
+  if (reader.lightbox.active) {
+    const changed = changedDrives(current.viewerDrives || current.drives, drives);
+    if (!changed.length) return false;
+    current.viewerDrives = drives;
+    for (const start of changed) current.drives[start] = undefined;
+    lookAtCard(currentCard());
+    return false;
+  }
+  if (!changedDrives(current.drives, drives).length && !changedDrives(line.drives, drives).length) return false;
+  const opened = currentCard();
+  if (!await post('lightbox/view', {lightbox: line.asks.lightbox}, {wanted: () => still() && !reader.lightbox.active})) return false;
+  if (opened) tellOpenCard(opened);
+  await readWall({again: drivesEvery});
+  return [lightbox.current, wall.line].some(read => changedDrives(read?.drives, drives).length);
+}
+
 // A time that came in takes its card to another day. One stays with the first card in sight that is still of the same.
 function firstStaying(line, next) {
   const dayOf = ({sections}, pos) => { const {day, left} = sections.findLast(({first}) => first <= pos); return day || left; };
@@ -3685,7 +3812,8 @@ function renderWall() {
   if (!on && choice.parentNode === $('wall-bar')) $('asset-count').after(choice);
   $('show-all-choice').hidden = !on || (!line?.hidden && !everything);
   $('show-all').checked = everything;
-  if (on && line?.hidden) $('show-all-count').textContent = `（有 ${line.hidden} 筆的素材現在看不到）`;
+  // The product also says how many that is while they are shown.
+  if (on && (line?.hidden || line?.unseen >= 0)) $('show-all-count').textContent = `（有 ${line.unseen ?? line.hidden} 筆的素材現在看不到）`;
   endStaleRetry();
   renderProblem();
   $('wall-count').textContent = !on ? '' : loading ? '正在讀取…' : !line ? '' : !line.total ? '沒有符合的卡片。'
@@ -3938,7 +4066,7 @@ document.addEventListener('keydown', event => {
     }
     event.preventDefault();
     void closeComposer();
-  } else if (selected.size > 0 && $('entry-page').hidden) {
+  } else if (pickedCount() > 0 && $('entry-page').hidden) {
     event.preventDefault();
     clearSelection();
   }
@@ -4041,10 +4169,6 @@ $('search').addEventListener('input', () => {
     renderLightboxNav();
     renderLightboxCards();
     syncSelectionUi();
-    if (tagMenu?.mode === 'bulk') {
-      if (selected.size) renderTagMenu();
-      else closeTagMenu({restoreFocus: false});
-    }
     return;
   }
   renderCards();
@@ -4312,6 +4436,7 @@ try {
   renderPicker();
   updateControls();
   await route();
+  if (lightbox && !prototypeMode && boot.mode !== 'demo') void followDrives();
 } catch (error) {
   $('status').textContent = error.message;
 }
