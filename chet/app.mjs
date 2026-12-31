@@ -640,8 +640,10 @@ async function sendLooks() {
 // A card the page holds. The Lightbox's own answer is the newest, and carries the open card; the wall has the rest,
 // read by place.
 const cardById = id => lightbox.current?.assets.find(a => a.id === id) || wall.cards.get(id)?.card;
+// Both can hold it, and a tile is drawn from the wall's.
+const copiesOf = id => [lightbox.current?.assets.find(a => a.id === id), wall.cards.get(id)?.card].filter(Boolean);
 function apply(assetId, locator, news, changed) {
-  for (const material of cardById(assetId)?.materials || []) {
+  for (const material of copiesOf(assetId).flatMap(card => card.materials || [])) {
     for (const each of [material, ...material.items || []]) {
       if (each?.locator === locator) { Object.assign(each, news); changed.add(each); }
     }
@@ -2833,7 +2835,7 @@ const focusLost = () => { const node = document.activeElement; return !node || n
 function openWall() {
   wall.open = true;
   wall.tags = tagFilter = list || unsortedView ? [] : [...tagFilter];
-  void readWall();
+  void askWall();
   drawWall();
 }
 
@@ -2843,8 +2845,9 @@ function leaveWall() {
   wall.open = false;
   wall.turn += 1;
   clearTimeout(wall.settling);
-  Object.assign(wall, {tags: [], loading: false, failure: null, line: null, back: null, point: null, drag: false});
+  Object.assign(wall, {tags: [], loading: false, failure: null, line: null, back: null, rest: null, point: null, drag: false});
   wall.cards.clear();
+  clearTimeout(wall.again);
   $('wall-tools').reset();
   drawWall();
   renderWall();
@@ -2854,17 +2857,29 @@ function leaveWall() {
 // is of the cards one is looking at, and 清除 clears both.
 function chooseTags(tags) {
   wall.tags = tagFilter = tags;
-  void readWall();
+  void askWall({tag: true});
+}
+
+// Read the wall for something that someone did. A card of this Lightbox that it no longer lists and the wall no longer
+// has is gone then: the open card goes with it, instead of staying as the one the wall read before. What the wall reads
+// by itself never closes a card, as one may be writing in it.
+async function askWall(options) {
+  if (await readWall(options) && openCardId && !wall.line.places.has(openCardId)
+    && !(lightbox.current?.assets || []).some(asset => asset.id === openCardId)) closeReader();
 }
 
 // Read the timeline for what is chosen now. What an earlier question still brings is not shown. One stays at the
 // card, or else the day, one was at: `wall.back` keeps that while there is no line.
-// `wait`: the user is still typing.
-async function readWall({wait = 0} = {}) {
+// `wait`: the user is still typing. `tag`: one was chosen. `again`: nobody asked, but times came in (askAgain).
+// Answers true when another line is there.
+async function readWall({wait = 0, tag = false, again = 0} = {}) {
   const turn = ++wall.turn;
-  wall.loading = true;
-  wall.failure = null;
-  renderWall();
+  clearTimeout(wall.again);
+  if (!again) {
+    wall.loading = true;
+    wall.failure = null;
+    renderWall();
+  }
   if (wait) await new Promise(done => setTimeout(done, wait));
   if (turn !== wall.turn) return;
   wall.sent = sent;
@@ -2874,10 +2889,19 @@ async function readWall({wait = 0} = {}) {
     ({timeline: answer} = await post('find/timeline', asks));
   } catch (error) { failure = error; }
   if (turn !== wall.turn) return;
-  if (wall.line?.total) wall.back = whereNow();  // which may not be where one was when this was asked; from nothing, one goes back to before it
+  if (again && (!answer || answer.version === wall.line.version)) {
+    if (answer) Object.assign(wall.line, {unread: answer.unread, recheck: answer.recheck});
+    askAgain(again * 2);
+    return;
+  }
+  const next = answer ? lineOf(answer, asks) : null;
+  // Where one is now may not be where one was when this was asked; from nothing, one goes back to before it.
+  if (wall.line?.total) wall.back = whereNow(again && next.total ? firstStaying(wall.line, next) : undefined);
+  // On a phone the tags are above the wall: who goes up to choose one is still at the day where the wall last rested.
+  if (tag && wall.rest && wall.back && !wall.back.inside && window.innerWidth <= 650) Object.assign(wall.back, {inside: true, top: wall.rest});
   wall.loading = false;
   wall.failure = failure;
-  wall.line = answer ? lineOf(answer, asks) : null;
+  wall.line = next;
   const {back} = wall;
   drawWall();
   renderWall();
@@ -2887,10 +2911,6 @@ async function readWall({wait = 0} = {}) {
   }
   if (answer.total) wall.back = null;
   const {places} = wall.line, now = ({id, pos}) => places.get(id) ?? Math.min(pos, answer.total - 1);
-  // A card of this Lightbox that it no longer lists and the wall no longer has is gone: the open card goes with it,
-  // instead of staying as the one the wall read before.
-  if (openCardId && !places.has(openCardId)
-    && !(lightbox.current?.assets || []).some(asset => asset.id === openCardId)) closeReader();
   if (back?.inside && answer.total) goTo(places.has(back.top.id) ? offsetOf({...back.top, pos: now(back.top)}) : nearestDay(back.top.day).top);
   else syncWall();
   if (focusLost() && (back?.mark || document.activeElement !== document.body)) {
@@ -2900,6 +2920,33 @@ async function readWall({wait = 0} = {}) {
   }
   pruneSelection();
   syncSelectionUi();
+  askAgain(again * 2);
+  return true;
+}
+
+// The product reads when each file was taken while the wall is on: `unread` says how much is still to come, `recheck`
+// how many files it read before it has yet to look at again. The wall is then asked for again now and then, and settles
+// where one is. Few files changed since: for those alone each wait is twice the last one, however long that gets, so
+// that even the largest Lightbox is asked for only a few times. The demo knows all its times and says neither.
+function askAgain(wait) {
+  clearTimeout(wall.again);
+  const {unread, recheck} = wall.line || {};
+  if (!unread && !recheck) return;
+  wait = Math.max(wait, 2000);
+  if (unread) wait = Math.min(wait, 30_000);
+  wall.again = setTimeout(() => {
+    // Not while a hand is on it, nor in a window that nobody sees.
+    if (wall.drag || wall.loading || busy || document.hidden) askAgain(wait);
+    else void readWall({again: wait});
+  }, wait);
+}
+// A time that came in takes its card to another day. One stays with the first card in sight that is still of the same.
+function firstStaying(line, next) {
+  const dayOf = ({sections}, pos) => { const {day, left} = sections.findLast(({first}) => first <= pos); return day || left; };
+  for (let pos = tileAt(wallAt()); pos <= line.inSight[1]; pos++) {
+    const now = next.places.get(line.ids[pos]);
+    if (now !== undefined && dayOf(line, pos) === dayOf(next, now)) return pos;
+  }
 }
 
 // One answer of find/timeline with the cards read so far, `rows`, by place. `blocks` says what became of each run of
@@ -2927,10 +2974,13 @@ async function readBlock(line, block) {
   try {
     const {items} = await post('find/items', {...line.asks, version: line.version, from, count: blockSize});
     items.forEach((row, n) => {
+      if (looks.size || looking.size) keepLooks(row.card);
+      // A card that is as it was is not drawn anew.
+      const before = wall.cards.get(row.key);
+      if (JSON.stringify(before) === JSON.stringify(row)) row = before;
       line.rows[from + n] = row;
       wall.cards.set(row.key, row);
       if (row.key === openCardId) openedRow = row;
-      if (looks.size || looking.size) keepLooks(row.card);
       // The card comes with the tags of the open Lightbox that list it, so the page says the same of it everywhere.
       for (const tag of lightbox.current.tags) row.tags.includes(tag.path) ? tag.members.add(row.key) : tag.members.delete(row.key);
       row.unsorted ? lightbox.current.unsorted.add(row.key) : lightbox.current.unsorted.delete(row.key);
@@ -3166,16 +3216,16 @@ function dayText(day, {weekday = false} = {}) {
   const [year, month, date] = day.split('-').map(Number);
   return `${wall.line.yearly ? `${year}年` : ''}${month}月${date}日${weekday ? ` 週${weekdays[new Date(day).getUTCDay()]}` : ''}`;
 }
-const hourText = hour => hour === undefined ? '' : hour === 12 ? ' 中午12時' : ` ${hour < 12 ? '上午' : '下午'}${hour % 12}時`;
+const hourText = hour => hour === undefined ? '' : hour % 12 ? ` ${hour < 12 ? '上午' : '下午'}${hour % 12}時` : hour ? ' 中午12時' : ' 午夜12時';
 
 const whenText = ({day, left, hour, to}, options) => left || dayText(day, options) + (to ? `–${dayText(to, options)}` : hourText(hour));
 
 // Where one is: the first card below the top edge and how far below, and the card with the focus.
-function whereNow() {
+function whereNow(pos = tileAt(wallAt())) {
   const {line} = wall;
   if (!line.total) return null;
   const at = wallAt(), place = pos => ({pos, id: line.ids[pos], day: line.sections.findLast(section => section.first <= pos).day});
-  const pos = tileAt(at), {top, height} = line.tiles[pos];
+  const {top, height} = line.tiles[pos];
   const focused = document.activeElement?.closest('.wall-tile')?.dataset.pos;
   const mark = focused ? place(Number(focused)) : null;
   return {inside: scrolled() >= -1, top: {...place(pos), under: Math.max(0, top - at), share: Math.max(0, at - top) / height}, mark};
@@ -3311,10 +3361,18 @@ $('assets').addEventListener('keydown', event => {
   focusTile(away ? line.stop : besides(key, pos), true);
 });
 
-// Another line, or none: nothing of the earlier one stays. The page ends where the wall does, which is as high as what
-// is left of the screen under the bar even when there is nothing on it.
+// Another line, or none: nothing of the earlier one stays. But the product's answers take a while, and there (`unread`)
+// the tiles of cards that the next line has too stay until those are read, or the wall would blink.
+// The page ends where the wall does, which is as high as what is left of the screen under the bar even when there is
+// nothing on it.
 function drawWall() {
-  $('assets').replaceChildren();
+  for (const node of [...$('assets').children]) {
+    const pos = wall.line?.unread === undefined ? undefined : wall.line.places.get(node.dataset.assetId);
+    if (pos === undefined) { node.remove(); continue; }
+    node.dataset.pos = pos;
+    node.classList.add('waiting');
+    placeTile(node, wall.line);
+  }
   $('assets').style.height = onWall() ? `${wall.line?.height ?? window.innerHeight - barHeight()}px` : '';
   wall.at = wall.marked = undefined;
 }
@@ -3362,11 +3420,14 @@ function fillTiles() {
     if (!wall.passing || !wall.leaping && card && coverMaterial(card)?.kind !== 'video') fillTile(tile, pos);
   }
 }
+const drawnFrom = new WeakMap();
 function fillTile(tile, pos) {
   const item = wall.line.rows[pos];
   if (!item) return;
   const {card: asset, time, tags, unsorted} = item;
   tile.classList.remove('waiting');
+  if (drawnFrom.get(tile) === item) return;
+  drawnFrom.set(tile, item);
   tile.dataset.key = tile.dataset.assetId = asset.id;
   tile.replaceChildren(...tileFace(asset, item));
   // What is drawn now joins the way of Tab exactly where its tile is.
@@ -3532,8 +3593,10 @@ function pointTo(event, options) {
   wall.point = share;
   syncTimeline();
 }
+// Only the finger that began a drag moves or ends it.
 $('timeline').addEventListener('pointerdown', event => {
-  if (event.button || !wall.line?.total) return;
+  if (event.button || wall.drag || !wall.line?.total) return;
+  wall.finger = event.pointerId;
   $('timeline').setPointerCapture(event.pointerId);
   syncTimeline();  // the page above it may have changed without a scroll
   $('timeline').style.top = `${window.innerHeight - wall.marked}px`;  // where it is now, also when the wall has come up to the bar
@@ -3541,7 +3604,7 @@ $('timeline').addEventListener('pointerdown', event => {
   $('timeline').classList.add('dragging');
   pointTo(event, {now: true});
 });
-$('timeline').addEventListener('pointermove', event => { if (wall.line?.total) pointTo(event); });
+$('timeline').addEventListener('pointermove', event => { if (wall.line?.total && !(wall.drag && event.pointerId !== wall.finger)) pointTo(event); });
 $('timeline').addEventListener('lostpointercapture', () => {
   wall.drag = false;
   wall.marked = undefined;
@@ -3573,7 +3636,10 @@ function wallMoved() {
   if (!wall.line?.total) return;
   $('timeline').classList.add('moving');
   clearTimeout(stillMoving);
-  stillMoving = setTimeout(() => $('timeline').classList.remove('moving'), 1200);
+  stillMoving = setTimeout(() => {
+    $('timeline').classList.remove('moving');
+    if (wall.line?.total && scrolled() >= -1) wall.rest = whereNow().top;
+  }, 1200);
   wallFrame ||= requestAnimationFrame(() => { wallFrame = 0; syncWall(); });
 }
 window.addEventListener('scroll', () => {
@@ -3629,13 +3695,13 @@ function renderWall() {
 // A change to the open Lightbox came in: the wall is of its cards, so it is read again.
 function followContent() {
   $('wall-bar').hidden = !canLook();
-  if (wall.open && wall.sent !== sent) void readWall();
+  if (wall.open && wall.sent !== sent) void askWall();
 }
 
-$('wall-tools').addEventListener('input', () => void readWall({wait: 250}));
+$('wall-tools').addEventListener('input', () => void askWall({wait: 250}));
 $('wall-tools').addEventListener('submit', event => {
   event.preventDefault();
-  void readWall();
+  void askWall();
 });
 $('wall-retry').addEventListener('click', () => {
   if (!wall.failure) {
@@ -3646,7 +3712,7 @@ $('wall-retry').addEventListener('click', () => {
   // The button goes away: go on from the file one was at.
   if (wall.back) wall.back.mark ??= wall.back.top;
   else wall.back = {mark: {pos: 0}};
-  void readWall();
+  void askWall();
 });
 
 function runPendingRoute() {
@@ -3782,7 +3848,7 @@ $('load-more-button').addEventListener('click', () => void loadMore());
 $('show-all').addEventListener('change', () => {
   if (!onWall()) return void changeView({everything: $('show-all').checked});
   everything = $('show-all').checked;
-  void readWall();
+  void askWall();
 });
 $('add-tag').addEventListener('click', () => openTagMenu('layer', $('add-tag')));
 $('selection-exit').addEventListener('click', clearSelection);
